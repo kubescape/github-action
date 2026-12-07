@@ -210,7 +210,8 @@ jobs:
 | account | account ID for integrating with a third-party server  | No |
 | accessKey | access-key for integrating with a third-party server  | No |
 | server | URL for integrating with a third-party server | No |
-| failedThreshold | Failure threshold is the percent above which the command fails and returns exit code 1 (default 0 i.e, action fails if any control fails) | No (default 0) |
+| complianceThreshold | Compliance threshold is the percent below which the command fails and returns exit code 1 (for example, if set to `100` the command fails if any control fails) | No |
+| failedThreshold | Deprecated and ignored. Kubescape accepts `--fail-threshold` but no longer gates on it, so this input has no effect. Use `complianceThreshold` instead. | No |
 | severityThreshold | Severity threshold is the severity of a failed control at or above which the command terminates with an exit code 1 (default is `high`, i.e. the action fails if any High severity control fails) | No |
 | verbose | Display all of the input resources and not only failed resources. Default is off | No |
 | exceptions | The JSON file containing at least one resource and one policy. Refer [exceptions](https://hub.armo.cloud/docs/exceptions) docs for more info. Objects with exceptions will be presented as exclude and not fail. | No |
@@ -338,9 +339,9 @@ jobs:
           sarif_file: results.sarif
 ```
 
-#### Fail Kubescape scanning based on the percentage of failed controls
+#### Fail Kubescape scanning based on the compliance score
 
-Scan a repository with Kubescape and fail the scanning step if the percent of failed controls is more than the specified `failedThreshold`:
+Scan a repository with Kubescape and fail the scanning step if the compliance score is below the specified `complianceThreshold`:
 
 ```yaml
 name: Kubescape scanning for misconfigurations
@@ -359,7 +360,7 @@ jobs:
         with:
           format: sarif
           outputFile: results
-          failedThreshold: 50
+          complianceThreshold: 50
       - name: Upload Kubescape scan results to Github Code Scanning
         uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
@@ -380,7 +381,7 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: action/checkout@v3
+      - uses: actions/checkout@v3
       - uses: kubescape/github-action@main
         continue-on-error: false
         with:
