@@ -250,7 +250,7 @@ Then pin the action commit and Kubescape version, and scan a path that does not 
 
 The `artifacts` path must be relative to the checked-out workspace and must resolve inside it. Downloading the bundle during every CI run would fetch the current policy library again and defeat policy reproducibility.
 
-The bundle includes `exceptions.json` and `controls-inputs.json`. Kubescape v4.0.13 prefers explicit `exceptions` and `controlsConfig` inputs when they are supplied together with `artifacts`; the v3.0.21 CLI preferred the files in the artifact bundle, but predates the versions this action can install. When `account`, `accessKey`, or `server` are also supplied, they are still forwarded, but the vendored artifacts remain the policy source. Ensure that any required custom policies are present in the bundle.
+When you set `artifacts`, Kubescape v3.0.47 through v4.0.10 uses the bundle's `exceptions.json` and `controls-inputs.json` even if you supply `exceptions` or `controlsConfig`. Put custom settings in those bundle files when using these releases. Starting with [v4.0.11](https://github.com/kubescape/kubescape/pull/2490), each explicit input overrides its corresponding bundle file. When `account`, `accessKey`, or `server` are also supplied, they are still forwarded, but the vendored artifacts remain the policy source. Ensure that any required custom policies are present in the bundle.
 
 Pinning the action commit, Kubescape version, scanned manifests, and reviewed artifact bundle makes policy and rule evaluation reproducible. It does not make the entire container build reproducible because the action currently retrieves Kubescape's installer separately.
 
