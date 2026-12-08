@@ -210,8 +210,8 @@ jobs:
 | account | account ID for integrating with a third-party server  | No |
 | accessKey | access-key for integrating with a third-party server  | No |
 | server | URL for integrating with a third-party server | No |
-| complianceThreshold | Compliance threshold is the percent below which the command fails and returns exit code 1 (for example, if set to `100` the command fails if any control fails) | No |
-| failedThreshold | Deprecated and ignored. Kubescape accepts `--fail-threshold` but no longer gates on it, so this input has no effect. Use `complianceThreshold` instead. | No |
+| complianceThreshold | Compliance threshold is the percent below which the command fails and returns exit code 1 (for example, if set to `100` the command fails if any control fails). Configuration scans only: image scans do not use it, and Kubescape v4.0.18 and later reject it when `image` is set. For image scans, use `severityThreshold`. | No |
+| failedThreshold | Deprecated. Its effect depends on the Kubescape `version`. v3 and v4.0.0 to v4.0.11 fail `framework` and `control` scans when the risk score is above this percent. v4.0.12 rejects the flag, so the step fails. v4.0.13 and later accept it but ignore it. For configuration scans, use `complianceThreshold` instead. | No |
 | severityThreshold | Severity threshold is the severity of a failed control at or above which the command terminates with an exit code 1 (default is `high`, i.e. the action fails if any High severity control fails) | No |
 | verbose | Display all of the input resources and not only failed resources. Default is off | No |
 | exceptions | The JSON file containing at least one resource and one policy. Refer [exceptions](https://hub.armo.cloud/docs/exceptions) docs for more info. Objects with exceptions will be presented as exclude and not fail. | No |
