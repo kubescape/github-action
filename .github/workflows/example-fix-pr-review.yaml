@@ -14,6 +14,9 @@ jobs:
         fetch-depth: 0
         ref: ${{ github.event.pull_request.head.sha }}
         persist-credentials: false
+    - name: Remove previous scan reports
+      id: clean_reports
+      run: rm -f -- results.sarif results.json
     # Scan the workspace rather than interpolating changed filenames into inputs.
     # Fork contents are analyzed without repository secrets or write permissions.
     # Exercise this checkout's action implementation in repository CI.
@@ -23,7 +26,7 @@ jobs:
         fixFiles: true
         format: "sarif"
     - name: Save scan results
-      if: always()
+      if: ${{ !cancelled() && steps.clean_reports.outcome == 'success' && hashFiles('results.sarif') != '' }}
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
       with:
         name: kubescape-pr-results
