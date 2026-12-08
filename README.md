@@ -341,7 +341,7 @@ jobs:
 
 #### Fail Kubescape scanning based on the compliance score
 
-Scan a repository with Kubescape and fail the scanning step if the compliance score is below the specified `complianceThreshold`:
+Scan a repository with Kubescape and fail the scanning step if the compliance score is below the specified `complianceThreshold`. The default `severityThreshold` of `high` still applies, so the step can also fail on a High or Critical finding when the compliance score is 50 or more. The upload step uses `if: always()` so the results are uploaded after a failed scan, and the job still fails:
 
 ```yaml
 name: Kubescape scanning for misconfigurations
@@ -362,6 +362,7 @@ jobs:
           outputFile: results
           complianceThreshold: 50
       - name: Upload Kubescape scan results to Github Code Scanning
+        if: always()
         uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
           sarif_file: results.sarif
