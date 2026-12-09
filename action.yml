@@ -113,7 +113,8 @@ inputs:
     description: |
       The version of Kubescape to use.
 
-      Can be a specific version (e.g. "v3.0.21") or "latest".
+      Use "latest" or pin a release from v3.0.47 onward (e.g. "v3.0.47")
+      that publishes a Linux binary for the runner architecture.
     required: true
     default: latest
   image:

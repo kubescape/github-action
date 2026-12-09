@@ -220,7 +220,9 @@ jobs:
 | image | The image you wish to scan. Launches an image scan, which cannot run together with configuration scans. | No |
 | registryUsername | Username to a private registry that hosts the scanned image. | No |
 | registryPassword | Password to a private registry that hosts the scanned image. | No |
-| version | The version of Kubescape to use. Can be a specific version (e.g. "v3.0.21") or "latest". | No (default is `latest`) |
+| version | The version of Kubescape to use. Use `latest` or pin a release from `v3.0.47` onward (e.g. `v3.0.47`) that publishes a Linux binary for the runner architecture. | No (default is `latest`) |
+
+The container installer expects a release asset named `kubescape_<version>_linux_<arch>` and its entry in `checksums.sha256`. [v3.0.47](https://github.com/kubescape/kubescape/releases/tag/v3.0.47) was the first release with these assets for amd64 and arm64. Earlier releases use names such as `kubescape-ubuntu-latest`.
 
 ## Examples
 
@@ -248,7 +250,7 @@ Then pin the action commit and Kubescape version, and scan a path that does not 
 
 The `artifacts` path must be relative to the checked-out workspace and must resolve inside it. Downloading the bundle during every CI run would fetch the current policy library again and defeat policy reproducibility.
 
-The bundle includes `exceptions.json` and `controls-inputs.json`. Kubescape v4.0.13 prefers explicit `exceptions` and `controlsConfig` inputs when they are supplied together with `artifacts`; older versions such as v3.0.21 prefer the files in the artifact bundle. When `account`, `accessKey`, or `server` are also supplied, they are still forwarded, but the vendored artifacts remain the policy source. Ensure that any required custom policies are present in the bundle.
+When you set `artifacts`, Kubescape v3.0.47 through v4.0.10 uses the bundle's `exceptions.json` and `controls-inputs.json` even if you supply `exceptions` or `controlsConfig`. Put custom settings in those bundle files when using these releases. Starting with [v4.0.11](https://github.com/kubescape/kubescape/pull/2490), each explicit input overrides its corresponding bundle file. When `account`, `accessKey`, or `server` are also supplied, they are still forwarded, but the vendored artifacts remain the policy source. Ensure that any required custom policies are present in the bundle.
 
 Pinning the action commit, Kubescape version, scanned manifests, and reviewed artifact bundle makes policy and rule evaluation reproducible. It does not make the entire container build reproducible because the action currently retrieves Kubescape's installer separately.
 
