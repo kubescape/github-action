@@ -20,24 +20,28 @@ jobs:
       security-events: write
     steps:
     - uses: actions/checkout@v3
+    - name: Remove previous scan reports
+      run: rm -f -- results.sarif
     - uses: kubescape/github-action@main
       continue-on-error: true
       with:
         format: sarif
-        outputFile: results
+        outputFile: results.sarif
         # # Optional: Specify the Kubescape Portal credentials 
         # account: ${{secrets.KUBESCAPE_ACCOUNT}}
         # accessKey: ${{secrets.KUBESCAPE_ACCESS_KEY}}
         # server: ${{ vars.KUBESCAPE_SERVER }}
         # # Optional: Scan a specific path. Default will scan the whole repository
         # files: "examples/*.yaml"
+    - name: Require a non-empty SARIF report
+      run: test -s results.sarif
     - name: Upload Kubescape scan results to Github Code Scanning
       uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
       with:
         sarif_file: results.sarif
 ```
 
-This workflow definition scans your repository with Kubescape and publishes the results to Github.
+This workflow publishes findings even when the scan fails a threshold. If the scan produces no SARIF report, the job fails before the upload.
 You can then see the results in the Pull Request that triggered the scan and the _Security → Code scanning_ tab.
 
 ### Automatically Suggest Fixes
@@ -61,6 +65,9 @@ jobs:
         fetch-depth: 0
         ref: ${{ github.event.pull_request.head.sha }}
         persist-credentials: false
+    - name: Remove previous scan reports
+      id: clean_reports
+      run: rm -f -- results.sarif results.json
     # Scan the workspace rather than interpolating changed filenames into inputs.
     # Fork contents are analyzed without repository secrets or write permissions.
     - uses: kubescape/github-action@main
@@ -69,7 +76,7 @@ jobs:
         fixFiles: true
         format: "sarif"
     - name: Save scan results
-      if: always()
+      if: ${{ !cancelled() && steps.clean_reports.outcome == 'success' && hashFiles('results.sarif') != '' }}
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
       with:
         name: kubescape-pr-results
@@ -176,6 +183,8 @@ jobs:
       security-events: write
     steps:
     - uses: actions/checkout@v3
+    - name: Remove previous scan reports
+      run: rm -f -- results.sarif
     - uses: kubescape/github-action@main
       continue-on-error: true
       with:
@@ -192,6 +201,8 @@ jobs:
         # account: ${{secrets.KUBESCAPE_ACCOUNT}}
         # accessKey: ${{secrets.KUBESCAPE_ACCESS_KEY}}
         # server: ${{ vars.KUBESCAPE_SERVER }}
+    - name: Require a non-empty SARIF report
+      run: test -s results.sarif
     - name: Upload Kubescape scan results to Github Code Scanning
       uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
       with:
@@ -268,15 +279,19 @@ jobs:
       security-events: write
     steps:
     - uses: actions/checkout@v3
+    - name: Remove previous scan reports
+      run: rm -f -- results.sarif
     - uses: kubescape/github-action@main
       continue-on-error: true
       with:
         format: sarif
-        outputFile: results
+        outputFile: results.sarif
         # Specify the Kubescape cloud account ID
         account: ${{secrets.KUBESCAPE_ACCOUNT}}
         accessKey: ${{secrets.KUBESCAPE_ACCESS_KEY}}
         server: ${{ vars.KUBESCAPE_SERVER }}
+    - name: Require a non-empty SARIF report
+      run: test -s results.sarif
     - name: Upload Kubescape scan results to Github Code Scanning
       uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
       with:
@@ -299,13 +314,17 @@ jobs:
       security-events: write
     steps:
     - uses: actions/checkout@v3
+    - name: Remove previous scan reports
+      run: rm -f -- results.sarif
     - uses: kubescape/github-action@main
       continue-on-error: true
       with:
         format: sarif
-        outputFile: results
+        outputFile: results.sarif
         # Scan a specific path. Default will scan the whole repository
         files: "examples/kubernetes-manifests/*.yaml"
+    - name: Require a non-empty SARIF report
+      run: test -s results.sarif
     - name: Upload Kubescape scan results to Github Code Scanning
       uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
       with:
@@ -328,13 +347,17 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@v3
+      - name: Remove previous scan reports
+        run: rm -f -- results.sarif
       - uses: kubescape/github-action@main
         continue-on-error: true
         with:
           format: sarif
-          outputFile: results
+          outputFile: results.sarif
           frameworks: |
             nsa,mitre
+      - name: Require a non-empty SARIF report
+        run: test -s results.sarif
       - name: Upload Kubescape scan results to Github Code Scanning
         uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
@@ -343,7 +366,7 @@ jobs:
 
 #### Fail Kubescape scanning based on the compliance score
 
-Scan a repository with Kubescape and fail the scanning step if the compliance score is below the specified `complianceThreshold`. The default `severityThreshold` of `high` still applies, so the step can also fail on a High or Critical finding when the compliance score is 50 or more. The upload step uses `if: always()` so the results are uploaded after a failed scan, and the job still fails:
+Scan a repository with Kubescape and fail the scanning step if the compliance score is below the specified `complianceThreshold`. The default `severityThreshold` of `high` still applies, so the step can also fail on a High or Critical finding when the compliance score is 50 or more. The workflow removes any previous report before scanning. If the scan writes a new report and then fails a threshold, the upload still runs and the job keeps its failure status.
 
 ```yaml
 name: Kubescape scanning for misconfigurations
@@ -357,14 +380,17 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@v3
+      - name: Remove previous scan reports
+        id: clean_reports
+        run: rm -f -- results.sarif
       - uses: kubescape/github-action@main
         continue-on-error: false
         with:
           format: sarif
-          outputFile: results
+          outputFile: results.sarif
           complianceThreshold: 50
       - name: Upload Kubescape scan results to Github Code Scanning
-        if: always()
+        if: ${{ !cancelled() && steps.clean_reports.outcome == 'success' && hashFiles('results.sarif') != '' }}
         uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
           sarif_file: results.sarif
@@ -385,13 +411,17 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@v3
+      - name: Remove previous scan reports
+        id: clean_reports
+        run: rm -f -- results.sarif
       - uses: kubescape/github-action@main
         continue-on-error: false
         with:
           format: sarif
-          outputFile: results
+          outputFile: results.sarif
           severityThreshold: medium
       - name: Upload Kubescape scan results to Github Code Scanning
+        if: ${{ !cancelled() && steps.clean_reports.outcome == 'success' && hashFiles('results.sarif') != '' }}
         uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
           sarif_file: results.sarif
