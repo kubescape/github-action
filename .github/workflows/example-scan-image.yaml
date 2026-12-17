@@ -9,6 +9,8 @@ jobs:
       security-events: write
     steps:
     - uses: actions/checkout@v3
+    - name: Remove previous scan reports
+      run: rm -f -- results.sarif
     # Exercise this checkout's action implementation in repository CI.
     - uses: ./
       continue-on-error: true
@@ -27,6 +29,8 @@ jobs:
         # account: ${{secrets.KUBESCAPE_ACCOUNT}}
         # accessKey: ${{secrets.KUBESCAPE_ACCESS_KEY}}
         # server: ${{ vars.KUBESCAPE_SERVER }}
+    - name: Require a non-empty SARIF report
+      run: test -s results.sarif
     - name: Upload Kubescape scan results to Github Code Scanning
       uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
       with:
