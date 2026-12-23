@@ -132,14 +132,19 @@ echo "Running Kubescape scan"
 scan_status=0
 "${scan_command[@]}" || scan_status=$?
 
-# Kubescape appends the format extension unless outputFile already ends with it.
-# Look for that name first: with outputFile "results.sarif" the JSON report is
-# "results.sarif.json", and "results.sarif" is the SARIF report.
+# Kubescape appends the format extension unless outputFile already ends with it
+# (in any case). Prefer the name that this scan writes, because the other one can
+# be another report or left over from an earlier run: with outputFile
+# "results.sarif" the JSON report is "results.sarif.json".
 report_file() {
-  if [ -f "${output_file}.$1" ]; then
-    printf '%s\n' "${output_file}.$1"
+  local expected="${output_file}.$1" other="${output_file}"
+  case "$(printf '%s' "${output_file}" | tr '[:upper:]' '[:lower:]')" in
+    *".$1") expected="${output_file}" other="${output_file}.$1" ;;
+  esac
+  if [ -f "${expected}" ]; then
+    printf '%s\n' "${expected}"
   else
-    printf '%s\n' "${output_file}"
+    printf '%s\n' "${other}"
   fi
 }
 

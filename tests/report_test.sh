@@ -153,6 +153,16 @@ check "the SARIF report is normalized, not the JSON report" jq -e \
   '.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri == "manifests/pod.yaml"' \
   "${workspace}/results.json.sarif"
 check "the JSON report stays unchanged" grep -Fxq '{}' "${workspace}/results.json"
+mkdir -p "${test_root}/leftover"
+printf '%s\n' '{"runs":[{"results":[]}]}' > "${test_root}/leftover/results.sarif.sarif"
+run_case leftover 0 valid sarif results.sarif
+check "a leftover results.sarif.sarif does not replace the fresh SARIF report" jq -e \
+  '.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri == "manifests/pod.yaml"' \
+  "${workspace}/results.sarif"
+mkdir -p "${test_root}/leftover_json"
+printf '%s\n' '{}' > "${test_root}/leftover_json/results.json.json"
+run_case leftover_json 0 valid json results.json 0022 true
+check "a leftover results.json.json does not reach autofix" grep -Fxq 'results.json' "${workspace}/fix-args"
 run_case autofix_cyclonedx 0 valid cyclonedx-json results 0022 true
 check "autofix with cyclonedx-json also requests standalone JSON" test "$status" -eq 0
 check "autofix with cyclonedx-json receives results.json" grep -Fxq 'results.json' "${workspace}/fix-args"
