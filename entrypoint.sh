@@ -138,8 +138,9 @@ scan_status=0
 # "results.sarif" the JSON report is "results.sarif.json".
 report_file() {
   local expected="${output_file}.$1" other="${output_file}"
-  case "$(printf '%s' "${output_file}" | tr '[:upper:]' '[:lower:]')" in
-    *".$1") expected="${output_file}" other="${output_file}.$1" ;;
+  # The format comes first, because Kubescape also keeps ".sarif.json" for SARIF.
+  case "$1:$(printf '%s' "${output_file}" | tr '[:upper:]' '[:lower:]')" in
+    *".$1" | sarif:*.sarif.json) expected="${output_file}" other="${output_file}.$1" ;;
   esac
   if [ -f "${expected}" ]; then
     printf '%s\n' "${expected}"

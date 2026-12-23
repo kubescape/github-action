@@ -42,6 +42,7 @@ while [ "$#" -gt 0 ]; do
 done
 # Like Kubescape, append the extension only when the name does not end with it.
 sarif=${output%.sarif}.sarif
+if [[ "$output" == *.sarif.json ]]; then sarif=$output; fi
 json=${output%.json}.json
 if [ "${REPORT_BEHAVIOR:-valid}" != missing ]; then
   mkdir -p -m 750 -- "$(dirname -- "$output")"
@@ -159,6 +160,12 @@ run_case leftover 0 valid sarif results.sarif
 check "a leftover results.sarif.sarif does not replace the fresh SARIF report" jq -e \
   '.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri == "manifests/pod.yaml"' \
   "${workspace}/results.sarif"
+mkdir -p "${test_root}/leftover_sarif_json"
+printf '%s\n' '{"runs":[{"results":[]}]}' > "${test_root}/leftover_sarif_json/results.sarif.json.sarif"
+run_case leftover_sarif_json 0 valid sarif results.sarif.json
+check "a leftover does not replace a fresh SARIF report named .sarif.json" jq -e \
+  '.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri == "manifests/pod.yaml"' \
+  "${workspace}/results.sarif.json"
 mkdir -p "${test_root}/leftover_json"
 printf '%s\n' '{}' > "${test_root}/leftover_json/results.json.json"
 run_case leftover_json 0 valid json results.json 0022 true
