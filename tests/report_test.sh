@@ -40,20 +40,24 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
+# Like Kubescape, append the extension only when the name does not end with it.
+sarif=${output%.sarif}.sarif
+if printf '%s' "$output" | grep -qi '\.sarif\.json$'; then sarif=$output; fi
+json=${output%.json}.json
 if [ "${REPORT_BEHAVIOR:-valid}" != missing ]; then
   mkdir -p -m 750 -- "$(dirname -- "$output")"
   if [[ "$formats" == *sarif* ]]; then
-    printf '%s\n' '{"runs":[{"results":[{"locations":[{"physicalLocation":{"artifactLocation":{"uri":"/github/workspace/manifests/pod.yaml"}}}]}]}]}' > "${output}.sarif"
-    chmod 600 -- "${output}.sarif"
+    printf '%s\n' '{"runs":[{"results":[{"locations":[{"physicalLocation":{"artifactLocation":{"uri":"/github/workspace/manifests/pod.yaml"}}}]}]}]}' > "$sarif"
+    chmod 600 -- "$sarif"
     if [ "${REPORT_BEHAVIOR:-valid}" = invalid ]; then
-      printf '%s\n' 'not JSON' > "${output}.sarif"
+      printf '%s\n' 'not JSON' > "$sarif"
     elif [ "${REPORT_BEHAVIOR:-valid}" = empty ]; then
-      : > "${output}.sarif"
+      : > "$sarif"
     fi
   fi
   if [[ ",$formats," == *,json,* ]]; then
-    printf '%s\n' '{}' > "${output}.json"
-    chmod 600 -- "${output}.json"
+    printf '%s\n' '{}' > "$json"
+    chmod 600 -- "$json"
   fi
   if [[ ",$formats," == *,cyclonedx-json,* ]]; then
     printf '%s\n' '{}' > "${output}.cdx.json"
@@ -141,6 +145,37 @@ run_case autofix 0 valid sarif results 0022 true
 check "autofix still succeeds and requests JSON automatically" test "$status" -eq 0
 check "autofix receives the generated report" grep -Fxq 'results.json' "${workspace}/fix-args"
 check "autofix JSON stays private" test "$(stat -c %a "${workspace}/results.json")" = 600
+run_case autofix_sarif_name 0 valid sarif results.sarif 0022 true
+check "autofix succeeds when outputFile ends with .sarif" test "$status" -eq 0
+check "autofix receives the JSON report, not the SARIF report" grep -Fxq 'results.sarif.json' "${workspace}/fix-args"
+run_case json_name 0 valid json,sarif results.json
+check "an outputFile that ends with .json works with SARIF" test "$status" -eq 0
+check "the SARIF report is normalized, not the JSON report" jq -e \
+  '.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri == "manifests/pod.yaml"' \
+  "${workspace}/results.json.sarif"
+check "the JSON report stays unchanged" grep -Fxq '{}' "${workspace}/results.json"
+mkdir -p "${test_root}/leftover"
+printf '%s\n' '{"runs":[{"results":[]}]}' > "${test_root}/leftover/results.sarif.sarif"
+run_case leftover 0 valid sarif results.sarif
+check "a leftover results.sarif.sarif does not replace the fresh SARIF report" jq -e \
+  '.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri == "manifests/pod.yaml"' \
+  "${workspace}/results.sarif"
+mkdir -p "${test_root}/leftover_sarif_json"
+printf '%s\n' '{"runs":[{"results":[]}]}' > "${test_root}/leftover_sarif_json/results.sarif.json.sarif"
+run_case leftover_sarif_json 0 valid sarif results.sarif.json
+check "a leftover does not replace a fresh SARIF report named .sarif.json" jq -e \
+  '.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri == "manifests/pod.yaml"' \
+  "${workspace}/results.sarif.json"
+mkdir -p "${test_root}/leftover_upper_sarif_json"
+printf '%s\n' '{"runs":[{"results":[]}]}' > "${test_root}/leftover_upper_sarif_json/results.SARIF.JSON.sarif"
+run_case leftover_upper_sarif_json 0 valid sarif results.SARIF.JSON
+check "the case of .SARIF.JSON does not matter" jq -e \
+  '.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri == "manifests/pod.yaml"' \
+  "${workspace}/results.SARIF.JSON"
+mkdir -p "${test_root}/leftover_json"
+printf '%s\n' '{}' > "${test_root}/leftover_json/results.json.json"
+run_case leftover_json 0 valid json results.json 0022 true
+check "a leftover results.json.json does not reach autofix" grep -Fxq 'results.json' "${workspace}/fix-args"
 run_case autofix_cyclonedx 0 valid cyclonedx-json results 0022 true
 check "autofix with cyclonedx-json also requests standalone JSON" test "$status" -eq 0
 check "autofix with cyclonedx-json receives results.json" grep -Fxq 'results.json' "${workspace}/fix-args"
