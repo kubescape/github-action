@@ -132,12 +132,20 @@ echo "Running Kubescape scan"
 scan_status=0
 "${scan_command[@]}" || scan_status=$?
 
+# Kubescape appends the format extension unless outputFile already ends with it.
+# Look for that name first: with outputFile "results.sarif" the JSON report is
+# "results.sarif.json", and "results.sarif" is the SARIF report.
+report_file() {
+  if [ -f "${output_file}.$1" ]; then
+    printf '%s\n' "${output_file}.$1"
+  else
+    printf '%s\n' "${output_file}"
+  fi
+}
+
 # Use a subshell so its temporary-file cleanup cannot affect the caller's traps.
 normalize_sarif() (
-  actual_sarif="${output_file}"
-  if [ ! -f "${actual_sarif}" ] && [ -f "${output_file}.sarif" ]; then
-    actual_sarif="${output_file}.sarif"
-  fi
+  actual_sarif=$(report_file sarif)
   
   if [ -f "${actual_sarif}" ]; then
     echo "Normalizing paths and filtering invalid results in ${actual_sarif}..."
@@ -181,10 +189,7 @@ if contains "${output_formats}" "sarif"; then
 fi
 
 if contains ",${output_formats}," ",json,"; then
-  json_file="${output_file}"
-  if [ ! -f "${json_file}" ] && [ -f "${output_file}.json" ]; then
-    json_file="${output_file}.json"
-  fi
+  json_file=$(report_file json)
   if [ ! -f "${json_file}" ]; then
     echo "JSON file ${output_file} not found." >&2
     finalization_status=1
