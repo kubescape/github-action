@@ -10,13 +10,18 @@ contains() {
 
 set -e
 
-# Ask the kernel whether the whole selection fits with this environment and
-# stack limit. Use an external executable (not Bash's true builtin) before
-# adding credentials, with headroom for the remaining flags.
+# Probe exec with the same environment and argument sizes. Use byte-length
+# placeholders for flags so credentials never appear in /bin/true's argv.
 paths_fit() {
-  local reserve
-  printf -v reserve '%32768s' ''
-  /bin/true "${scan_command[@]}" "$reserve" 2>/dev/null
+  local LC_ALL=C flag padding
+  local -a sizes=()
+  for flag in "${scan_flags[@]}"; do
+    printf -v padding '%*s' "${#flag}" ''
+    sizes+=( "$padding" )
+  done
+  # Allow for the scanner executable's resolved path.
+  printf -v padding '%4096s' ''
+  /bin/true "${scan_command[@]}" "${sizes[@]}" "$padding" 2>/dev/null
 }
 
 # Expand filename patterns as data, with word splitting disabled. Bash does not
@@ -32,10 +37,20 @@ append_paths() {
   # is passed more than once only one time.
   case "$1" in
     *'**/'*)
+      # Leave a final "**" as "*": it matches directories, and Kubescape scans
+      # them recursively.
+      case "${pattern}" in
+        *'/**') pattern="${pattern%'*'}" ;;
+      esac
+      shopt -s globstar
+      # shellcheck disable=SC2206
+      matches+=( ${pattern} )
+      shopt -u globstar
       if [ "$compact" = true ]; then
         # Let Kubescape expand the pattern in-process. Its directory walk
-        # skips symlinks, so retain ordinary Bash matches through them.
-        scan_command+=( "$pattern" )
+        # skips directory symlinks. Both expansions can traverse one,
+        # e.g. a named link in manifests/**/linked/*.yaml.
+        scan_command+=( "$1" )
         local parent
         for path in "${matches[@]}"; do
           parent=$path
@@ -49,15 +64,6 @@ append_paths() {
         done
         return 0
       fi
-      # Leave a final "**" as "*": it matches directories, and Kubescape scans
-      # them recursively.
-      case "${pattern}" in
-        *'/**') pattern="${pattern%'*'}" ;;
-      esac
-      shopt -s globstar
-      # shellcheck disable=SC2206
-      matches+=( ${pattern} )
-      shopt -u globstar
       ;;
   esac
   pattern="$1"
@@ -90,6 +96,69 @@ fi
 if [ -z "${INPUT_FRAMEWORKS}" ] && [ -z "${INPUT_CONTROLS}" ] && [ -z "${INPUT_IMAGE}" ]; then
   echo "Scanning scope is not specified. Scanning all frameworks"
   INPUT_FRAMEWORKS="all"
+fi
+
+# Build the final options before checking whether expanded paths fit.
+scan_flags=()
+output_formats="${INPUT_FORMAT:-pretty-printer}"
+output_file="${INPUT_OUTPUTFILE:-results}"
+
+if [ -n "${INPUT_ARTIFACTS}" ]; then
+  case "${INPUT_ARTIFACTS}" in
+    /*)
+      echo "Artifacts path must be relative to the GitHub workspace"
+      exit 1
+      ;;
+  esac
+  if [ -n "${INPUT_IMAGE}" ]; then
+    echo "Artifacts cannot be used with image scans"
+    exit 1
+  fi
+  if [ ! -d "${INPUT_ARTIFACTS}" ]; then
+    echo "Artifacts directory '${INPUT_ARTIFACTS}' does not exist"
+    exit 1
+  fi
+
+  workspace_path=$(pwd -P)
+  resolved_artifacts_path=$(cd -- "${INPUT_ARTIFACTS}" && pwd -P)
+  case "${resolved_artifacts_path}" in
+    "${workspace_path}"|"${workspace_path}"/*) ;;
+    *)
+      echo "Artifacts directory must resolve inside the GitHub workspace"
+      exit 1
+      ;;
+  esac
+  scan_flags+=(--use-artifacts-from "${resolved_artifacts_path}")
+fi
+should_fix_files="false"
+if [ "${INPUT_FIXFILES}" = "true" ]; then
+  should_fix_files="true"
+  if ! contains ",${output_formats}," ",json,"; then
+    output_formats="${output_formats},json"
+  fi
+fi
+
+if [ -n "${INPUT_SEVERITYTHRESHOLD}" ] && [ "${should_fix_files}" = "false" ]; then
+  scan_flags+=(--severity-threshold "${INPUT_SEVERITYTHRESHOLD}")
+fi
+for option in ACCOUNT ACCESSKEY SERVER FAILEDTHRESHOLD COMPLIANCETHRESHOLD EXCEPTIONS CONTROLSCONFIG; do
+  input="INPUT_${option}"
+  if [ -n "${!input}" ]; then
+    case "$option" in
+      ACCOUNT) flag=--account ;;
+      ACCESSKEY) flag=--access-key ;;
+      SERVER) flag=--server ;;
+      FAILEDTHRESHOLD) flag=--fail-threshold ;;
+      COMPLIANCETHRESHOLD) flag=--compliance-threshold ;;
+      EXCEPTIONS) flag=--exceptions ;;
+      CONTROLSCONFIG) flag=--controls-config ;;
+    esac
+    scan_flags+=("$flag" "${!input}")
+  fi
+done
+scan_flags+=(--format "${output_formats}" --output "${output_file}")
+if [ -n "${INPUT_VERBOSE}" ] && [ "${INPUT_VERBOSE}" != "false" ]; then
+  scan_flags+=(--verbose)
 fi
 
 # Split legacy whitespace-separated scopes without evaluating shell syntax.
@@ -132,78 +201,19 @@ else
         for path in "${scope[@]}"; do
           append_paths "$path" true
         done
-        if ! paths_fit; then
-          echo "Too many explicit paths for one scan. Use a directory or a narrower pattern." >&2
-          exit 1
-        fi
         # Bash wildcards skip hidden files and directories by default.
         scan_command+=(--exclude-path '.*')
+        if ! paths_fit; then
+          echo "Scan paths and options exceed the argument limit. Use a narrower selection or shorter options." >&2
+          exit 1
+        fi
       fi
     fi
   else
     scan_command+=(.)
   fi
 fi
-output_formats="${INPUT_FORMAT:-pretty-printer}"
-output_file="${INPUT_OUTPUTFILE:-results}"
-
-if [ -n "${INPUT_ARTIFACTS}" ]; then
-  case "${INPUT_ARTIFACTS}" in
-    /*)
-      echo "Artifacts path must be relative to the GitHub workspace"
-      exit 1
-      ;;
-  esac
-  if [ -n "${INPUT_IMAGE}" ]; then
-    echo "Artifacts cannot be used with image scans"
-    exit 1
-  fi
-  if [ ! -d "${INPUT_ARTIFACTS}" ]; then
-    echo "Artifacts directory '${INPUT_ARTIFACTS}' does not exist"
-    exit 1
-  fi
-
-  workspace_path=$(pwd -P)
-  resolved_artifacts_path=$(cd -- "${INPUT_ARTIFACTS}" && pwd -P)
-  case "${resolved_artifacts_path}" in
-    "${workspace_path}"|"${workspace_path}"/*) ;;
-    *)
-      echo "Artifacts directory must resolve inside the GitHub workspace"
-      exit 1
-      ;;
-  esac
-  scan_command+=(--use-artifacts-from "${resolved_artifacts_path}")
-fi
-should_fix_files="false"
-if [ "${INPUT_FIXFILES}" = "true" ]; then
-  should_fix_files="true"
-  if ! contains ",${output_formats}," ",json,"; then
-    output_formats="${output_formats},json"
-  fi
-fi
-
-if [ -n "${INPUT_SEVERITYTHRESHOLD}" ] && [ "${should_fix_files}" = "false" ]; then
-  scan_command+=(--severity-threshold "${INPUT_SEVERITYTHRESHOLD}")
-fi
-for option in ACCOUNT ACCESSKEY SERVER FAILEDTHRESHOLD COMPLIANCETHRESHOLD EXCEPTIONS CONTROLSCONFIG; do
-  input="INPUT_${option}"
-  if [ -n "${!input}" ]; then
-    case "$option" in
-      ACCOUNT) flag=--account ;;
-      ACCESSKEY) flag=--access-key ;;
-      SERVER) flag=--server ;;
-      FAILEDTHRESHOLD) flag=--fail-threshold ;;
-      COMPLIANCETHRESHOLD) flag=--compliance-threshold ;;
-      EXCEPTIONS) flag=--exceptions ;;
-      CONTROLSCONFIG) flag=--controls-config ;;
-    esac
-    scan_command+=("$flag" "${!input}")
-  fi
-done
-scan_command+=(--format "${output_formats}" --output "${output_file}")
-if [ -n "${INPUT_VERBOSE}" ] && [ "${INPUT_VERBOSE}" != "false" ]; then
-  scan_command+=(--verbose)
-fi
+scan_command+=( "${scan_flags[@]}" )
 
 # Do not log arguments containing account or registry credentials.
 echo "Running Kubescape scan"

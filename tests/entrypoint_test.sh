@@ -358,7 +358,9 @@ test_large_recursive_glob() {
   done
   touch "${workspace}/extra.json" "${workspace}/.shared/link.yaml"
   ln -s ../.shared "${workspace}/manifests/linked"
-  INPUT_FILES='manifests/**/*.yaml extra.json'
+  mkdir -p "${workspace}/manifests/a/b"
+  ln -s ../../../.shared "${workspace}/manifests/a/b/linked"
+  INPUT_FILES='manifests/**/*.yaml manifests/**/linked/*.yaml extra.json'
   INPUT_FORMAT=sarif
   cat > "${bin_dir}/kubescape" <<'STUB'
 #!/bin/bash
@@ -371,6 +373,7 @@ STUB
   if [ "${status}" -eq 7 ] && [ "$(grep -c '^scan$' "${args_file}")" -eq 1 ] &&
     grep -Fxq 'manifests/**/*.yaml' "${args_file}" &&
     grep -Fxq 'manifests/linked/link.yaml' "${args_file}" &&
+    grep -Fxq 'manifests/a/b/linked/link.yaml' "${args_file}" &&
     grep -Fxq 'extra.json' "${args_file}" &&
     grep -Fxq -- '--exclude-path' "${args_file}" && grep -Fxq '.*' "${args_file}" &&
     [ "$(wc -c < "${args_file}")" -lt 1024 ] &&
@@ -381,6 +384,23 @@ STUB
     fail "large recursive selection keeps one scan, its exit status and normalized report"
     cat "${output_file}"
   fi
+
+  # 970 paths fit with a 32 KiB allowance, but the option is also in the
+  # environment and its second copy in argv pushes the scan over the limit.
+  rm -f "${args_file}"
+  INPUT_FILES='manifests/**/[1-9][0-9][0-9].yaml manifests/**/10[0-6][0-9].yaml'
+  printf -v INPUT_ACCESSKEY '%0120000d' 0
+  status=0
+  (ulimit -S -s 8192 && run_entrypoint) || status=$?
+  if [ "${status}" -eq 7 ] && grep -Fxq 'manifests/**/[1-9][0-9][0-9].yaml' "${args_file}" &&
+    awk 'length == 120000 && /^0+$/ { found = 1 } END { exit !found }' "${args_file}" &&
+    ! grep -Fq '0000000000000000' "${output_file}"; then
+    pass "large option values count toward the scan argument limit"
+  else
+    fail "large option values count toward the scan argument limit"
+    cat "${output_file}"
+  fi
+  unset INPUT_ACCESSKEY
 
   touch "${workspace}/.explicit.yaml"
   INPUT_FILES='manifests/**/*.yaml .explicit.yaml'
