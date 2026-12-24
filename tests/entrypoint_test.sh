@@ -360,7 +360,9 @@ test_large_recursive_glob() {
   ln -s ../.shared "${workspace}/manifests/linked"
   mkdir -p "${workspace}/manifests/a/b"
   ln -s ../../../.shared "${workspace}/manifests/a/b/linked"
-  INPUT_FILES='manifests/**/*.yaml manifests/**/linked/*.yaml extra.json'
+  mkdir -p "${workspace}/selected/app"
+  touch "${workspace}/selected/app/1.yaml" "${workspace}/selected/app/other.yaml"
+  INPUT_FILES='manifests/**/*.yaml manifests/**/linked/*.yaml selected/**/[[:digit:]]*.yaml extra.json'
   INPUT_FORMAT=sarif
   cat > "${bin_dir}/kubescape" <<'STUB'
 #!/bin/bash
@@ -374,6 +376,9 @@ STUB
     grep -Fxq 'manifests/**/*.yaml' "${args_file}" &&
     grep -Fxq 'manifests/linked/link.yaml' "${args_file}" &&
     grep -Fxq 'manifests/a/b/linked/link.yaml' "${args_file}" &&
+    grep -Fxq 'selected/app/1.yaml' "${args_file}" &&
+    ! grep -Fxq 'selected/app/other.yaml' "${args_file}" &&
+    ! grep -Fq '[[:digit:]]' "${args_file}" &&
     grep -Fxq 'extra.json' "${args_file}" &&
     grep -Fxq -- '--exclude-path' "${args_file}" && grep -Fxq '.*' "${args_file}" &&
     [ "$(wc -c < "${args_file}")" -lt 1024 ] &&
@@ -401,6 +406,15 @@ STUB
     cat "${output_file}"
   fi
   unset INPUT_ACCESSKEY
+
+  rm -f "${args_file}"
+  INPUT_FILES='manifests/**/[[:digit:]]*.yaml'
+  if ! (ulimit -S -s 8192 && run_entrypoint) && [ ! -e "${args_file}" ] &&
+    grep -Fq "argument limit" "${output_file}"; then
+    pass "an oversized POSIX class expansion fails before an incomplete scan"
+  else
+    fail "an oversized POSIX class expansion fails before an incomplete scan"
+  fi
 
   touch "${workspace}/.explicit.yaml"
   INPUT_FILES='manifests/**/*.yaml .explicit.yaml'

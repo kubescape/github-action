@@ -46,7 +46,9 @@ append_paths() {
       # shellcheck disable=SC2206
       matches+=( ${pattern} )
       shopt -u globstar
-      if [ "$compact" = true ]; then
+      # Kubescape's glob matcher does not implement Bash POSIX classes
+      # such as [[:digit:]]. Keep these matches as explicit paths.
+      if [[ "$compact" == true && "$1" != *'[:'*':]'* ]]; then
         # Let Kubescape expand the pattern in-process. Its directory walk
         # skips directory symlinks. Both expansions can traverse one,
         # e.g. a named link in manifests/**/linked/*.yaml.
