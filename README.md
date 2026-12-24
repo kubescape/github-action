@@ -235,6 +235,14 @@ jobs:
 
 The container installer expects a release asset named `kubescape_<version>_linux_<arch>` and its entry in `checksums.sha256`. [v3.0.47](https://github.com/kubescape/kubescape/releases/tag/v3.0.47) was the first release with these assets for amd64 and arm64. Earlier releases use names such as `kubescape-ubuntu-latest`.
 
+### Large recursive file selections
+
+When the expanded paths would exceed the runner's command size limit, the action passes recursive patterns such as `manifests/**/*.yaml` to Kubescape for expansion. This keeps all selected resources in one scan with one compliance score and one set of reports. The fallback requires a CLI that supports recursive globs and `--exclude-path` (tested with v4.0.23).
+
+The action delegates only simple recursive star patterns. Bash still expands patterns containing parent directory components (`..`), bracket expressions such as `[[:digit:]]`, or literal braces such as `config{1,2}.yaml`. The action passes those matches as explicit paths. If the remaining paths and options still exceed the limit, the action stops before starting a partial scan.
+
+The fallback excludes hidden paths to match Bash wildcard behavior. If a selection that exceeds the limit also includes directories or explicitly selected hidden paths, the action stops with a diagnostic to avoid changing the scan scope. Use a directory input when the entire directory should be scanned, or scan those inputs separately.
+
 ## Examples
 
 > **Note:** The `version` input defaults to `latest`, but pinning a Kubescape version alone does not pin the policy library used by a scan. Use a reviewed artifact bundle as described below when policy stability is required.

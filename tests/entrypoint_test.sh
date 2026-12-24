@@ -343,6 +343,103 @@ test_recursive_glob() {
   fi
 }
 
+# A recursive expansion larger than Linux's usual 2 MiB argument limit must
+# still produce a single scan and a single threshold result.
+test_large_recursive_glob() {
+  new_case large_recursive_glob
+  local dir="${workspace}/manifests" part i
+  printf -v part '%0190d' 0
+  for ((i = 0; i < 10; i++)); do
+    dir+="/${part}"
+  done
+  mkdir -p "${dir}" "${workspace}/.shared"
+  for ((i = 0; i < 1200; i++)); do
+    if ((i < 970)); then
+      : > "${dir}/${i}.bulk.yaml"
+    else
+      : > "${dir}/${i}.yaml"
+    fi
+  done
+  touch "${workspace}/extra.json" "${workspace}/.shared/link.yaml"
+  ln -s ../.shared "${workspace}/manifests/linked"
+  mkdir -p "${workspace}/manifests/a/b"
+  ln -s ../../../.shared "${workspace}/manifests/a/b/linked"
+  mkdir -p "${workspace}/selected/app"
+  touch "${workspace}/selected/app/1.yaml" "${workspace}/selected/app/other.yaml"
+  touch "${workspace}/selected/app/"{a,b,config1,config2}.yaml "${workspace}/selected/app/config{1,2}.yaml"
+  mkdir -p "${workspace}/parents/a/b"
+  touch "${workspace}/parents/a/app.yaml" "${workspace}/parents/a/b/leaf.yaml"
+  INPUT_FILES='manifests/**/*.yaml manifests/**/linked/*.yaml selected/**/[[:digit:]]*.yaml'
+  INPUT_FILES+=' selected/**/[[=a=]].yaml selected/**/[[.b.]].yaml selected/**/config{1,2}.yaml parents/**/../*.yaml extra.json'
+  INPUT_FORMAT=sarif
+  cat > "${bin_dir}/kubescape" <<'STUB'
+#!/bin/bash
+printf '%s\n' "$@" >> "${KUBESCAPE_ARGS_FILE}"
+printf '%s\n' '{"runs":[{"results":[{"locations":[{"physicalLocation":{"artifactLocation":{"uri":"./extra.json"}}}]}]}]}' > results.sarif
+exit 7
+STUB
+  local status=0
+  (ulimit -S -s 8192 && run_entrypoint) || status=$?
+  if [ "${status}" -eq 7 ] && [ "$(grep -c '^scan$' "${args_file}")" -eq 1 ] &&
+    grep -Fxq 'manifests/**/*.yaml' "${args_file}" &&
+    grep -Fxq 'manifests/linked/link.yaml' "${args_file}" &&
+    grep -Fxq 'manifests/a/b/linked/link.yaml' "${args_file}" &&
+    grep -Fxq 'selected/app/1.yaml' "${args_file}" &&
+    ! grep -Fxq 'selected/app/other.yaml' "${args_file}" &&
+    grep -Fxq 'selected/app/a.yaml' "${args_file}" &&
+    grep -Fxq 'selected/app/b.yaml' "${args_file}" &&
+    grep -Fxq 'selected/app/config{1,2}.yaml' "${args_file}" &&
+    ! grep -Fq 'selected/**/' "${args_file}" &&
+    grep -Fxq 'parents/a/b/../app.yaml' "${args_file}" &&
+    ! grep -Fq 'parents/**/' "${args_file}" &&
+    grep -Fxq 'extra.json' "${args_file}" &&
+    grep -Fxq -- '--exclude-path' "${args_file}" && grep -Fxq '.*' "${args_file}" &&
+    [ "$(wc -c < "${args_file}")" -lt 1024 ] &&
+    jq -e '.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri == "extra.json"' \
+      "${workspace}/results.sarif" > /dev/null; then
+    pass "large recursive selection keeps one scan, its exit status and normalized report"
+  else
+    fail "large recursive selection keeps one scan, its exit status and normalized report"
+    cat "${output_file}"
+  fi
+
+  # 970 paths fit with a 32 KiB allowance, but the option is also in the
+  # environment and its second copy in argv pushes the scan over the limit.
+  rm -f "${args_file}"
+  INPUT_FILES='manifests/**/*.bulk.yaml'
+  printf -v INPUT_ACCESSKEY '%0120000d' 0
+  status=0
+  (ulimit -S -s 8192 && run_entrypoint) || status=$?
+  if [ "${status}" -eq 7 ] && grep -Fxq 'manifests/**/*.bulk.yaml' "${args_file}" &&
+    awk 'length == 120000 && /^0+$/ { found = 1 } END { exit !found }' "${args_file}" &&
+    ! grep -Fq '0000000000000000' "${output_file}"; then
+    pass "large option values count toward the scan argument limit"
+  else
+    fail "large option values count toward the scan argument limit"
+    cat "${output_file}"
+  fi
+  unset INPUT_ACCESSKEY
+
+  rm -f "${args_file}"
+  INPUT_FILES='manifests/**/[[:digit:]]*.yaml'
+  if ! (ulimit -S -s 8192 && run_entrypoint) && [ ! -e "${args_file}" ] &&
+    grep -Fq "argument limit" "${output_file}"; then
+    pass "an oversized POSIX class expansion fails before an incomplete scan"
+  else
+    fail "an oversized POSIX class expansion fails before an incomplete scan"
+  fi
+
+  touch "${workspace}/.explicit.yaml"
+  INPUT_FILES='manifests/**/*.yaml .explicit.yaml'
+  rm -f "${args_file}"
+  if ! (ulimit -S -s 8192 && run_entrypoint) && [ ! -e "${args_file}" ] &&
+    grep -Fq "hidden paths" "${output_file}"; then
+    pass "a large scan never silently omits an explicit hidden file"
+  else
+    fail "a large scan never silently omits an explicit hidden file"
+  fi
+}
+
 # A final "**" matches directories, and Kubescape scans them recursively.
 test_final_double_star() {
   new_case final_double_star
@@ -431,6 +528,7 @@ test_sarif_preserves_relative_directories() {
 test_sarif_preserves_relative_directories
 test_globs_and_multiline_scopes
 test_recursive_glob
+test_large_recursive_glob
 test_final_double_star
 test_recursive_glob_keeps_other_matches
 test_scan_scopes

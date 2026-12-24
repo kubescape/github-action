@@ -10,10 +10,24 @@ contains() {
 
 set -e
 
+# Probe exec with the same environment and argument sizes. Use byte-length
+# placeholders for flags so credentials never appear in /bin/true's argv.
+paths_fit() {
+  local LC_ALL=C flag padding
+  local -a sizes=()
+  for flag in "${scan_flags[@]}"; do
+    printf -v padding '%*s' "${#flag}" ''
+    sizes+=( "$padding" )
+  done
+  # Allow for the scanner executable's resolved path.
+  printf -v padding '%4096s' ''
+  /bin/true "${scan_command[@]}" "${sizes[@]}" "$padding" 2>/dev/null
+}
+
 # Expand filename patterns as data, with word splitting disabled. Bash does not
 # execute shell syntax introduced by expanding a variable.
 append_paths() {
-  local IFS= pattern="$1" path
+  local IFS= pattern="$1" path compact=${2:-false}
   local -a matches
   # shellcheck disable=SC2206
   matches=( $1 )
@@ -32,6 +46,29 @@ append_paths() {
       # shellcheck disable=SC2206
       matches+=( ${pattern} )
       shopt -u globstar
+      # Delegate only simple star globs. Bash and Kubescape disagree on
+      # bracket expressions and on whether braces denote alternatives.
+      # Kubescape also cleans ".." before expanding wildcards, while Bash
+      # resolves it relative to each directory matched by the wildcard.
+      if [[ "$compact" == true && "/$1" == *'/**/'* &&
+            "/$1/" != *'/../'* && "$1" =~ ^[-a-zA-Z0-9_./*]+$ ]]; then
+        # Let Kubescape expand the pattern in-process. Its directory walk
+        # skips directory symlinks. Both expansions can traverse one,
+        # e.g. a named link in manifests/**/linked/*.yaml.
+        scan_command+=( "$1" )
+        local parent
+        for path in "${matches[@]}"; do
+          parent=$path
+          while [[ "$parent" == */* ]]; do
+            parent=${parent%/*}
+            if [[ -L "$parent" ]]; then
+              scan_command+=( "$path" )
+              break
+            fi
+          done
+        done
+        return 0
+      fi
       ;;
   esac
   pattern="$1"
@@ -66,35 +103,8 @@ if [ -z "${INPUT_FRAMEWORKS}" ] && [ -z "${INPUT_CONTROLS}" ] && [ -z "${INPUT_I
   INPUT_FRAMEWORKS="all"
 fi
 
-# Split legacy whitespace-separated scopes without evaluating shell syntax.
-scan_command=(kubescape scan)
-if [ -n "${INPUT_IMAGE}" ]; then
-  scan_command+=(image)
-  if [ -n "${INPUT_REGISTRYUSERNAME}" ] && [ -n "${INPUT_REGISTRYPASSWORD}" ]; then
-    scan_command+=("--username=${INPUT_REGISTRYUSERNAME}" "--password=${INPUT_REGISTRYPASSWORD}")
-  fi
-  scan_command+=("${INPUT_IMAGE}")
-else
-  scope=()
-  if [ -n "${INPUT_FRAMEWORKS}" ]; then
-    read -r -a scope <<< "${INPUT_FRAMEWORKS//$'\n'/ }"
-    scan_command+=(framework "${scope[@]}")
-  elif [ -n "${INPUT_CONTROLS}" ]; then
-    scan_command+=(control "${INPUT_CONTROLS}")
-  fi
-  if [ -n "${INPUT_FILES}" ]; then
-    if [ -e "${INPUT_FILES}" ]; then
-      scan_command+=("${INPUT_FILES}")
-    else
-      read -r -a scope <<< "${INPUT_FILES//$'\n'/ }"
-      for path in "${scope[@]}"; do
-        append_paths "$path"
-      done
-    fi
-  else
-    scan_command+=(.)
-  fi
-fi
+# Build the final options before checking whether expanded paths fit.
+scan_flags=()
 output_formats="${INPUT_FORMAT:-pretty-printer}"
 output_file="${INPUT_OUTPUTFILE:-results}"
 
@@ -123,7 +133,7 @@ if [ -n "${INPUT_ARTIFACTS}" ]; then
       exit 1
       ;;
   esac
-  scan_command+=(--use-artifacts-from "${resolved_artifacts_path}")
+  scan_flags+=(--use-artifacts-from "${resolved_artifacts_path}")
 fi
 should_fix_files="false"
 if [ "${INPUT_FIXFILES}" = "true" ]; then
@@ -134,7 +144,7 @@ if [ "${INPUT_FIXFILES}" = "true" ]; then
 fi
 
 if [ -n "${INPUT_SEVERITYTHRESHOLD}" ] && [ "${should_fix_files}" = "false" ]; then
-  scan_command+=(--severity-threshold "${INPUT_SEVERITYTHRESHOLD}")
+  scan_flags+=(--severity-threshold "${INPUT_SEVERITYTHRESHOLD}")
 fi
 for option in ACCOUNT ACCESSKEY SERVER FAILEDTHRESHOLD COMPLIANCETHRESHOLD EXCEPTIONS CONTROLSCONFIG; do
   input="INPUT_${option}"
@@ -148,13 +158,67 @@ for option in ACCOUNT ACCESSKEY SERVER FAILEDTHRESHOLD COMPLIANCETHRESHOLD EXCEP
       EXCEPTIONS) flag=--exceptions ;;
       CONTROLSCONFIG) flag=--controls-config ;;
     esac
-    scan_command+=("$flag" "${!input}")
+    scan_flags+=("$flag" "${!input}")
   fi
 done
-scan_command+=(--format "${output_formats}" --output "${output_file}")
+scan_flags+=(--format "${output_formats}" --output "${output_file}")
 if [ -n "${INPUT_VERBOSE}" ] && [ "${INPUT_VERBOSE}" != "false" ]; then
-  scan_command+=(--verbose)
+  scan_flags+=(--verbose)
 fi
+
+# Split legacy whitespace-separated scopes without evaluating shell syntax.
+scan_command=(kubescape scan)
+if [ -n "${INPUT_IMAGE}" ]; then
+  scan_command+=(image)
+  if [ -n "${INPUT_REGISTRYUSERNAME}" ] && [ -n "${INPUT_REGISTRYPASSWORD}" ]; then
+    scan_command+=("--username=${INPUT_REGISTRYUSERNAME}" "--password=${INPUT_REGISTRYPASSWORD}")
+  fi
+  scan_command+=("${INPUT_IMAGE}")
+else
+  scope=()
+  if [ -n "${INPUT_FRAMEWORKS}" ]; then
+    read -r -a scope <<< "${INPUT_FRAMEWORKS//$'\n'/ }"
+    scan_command+=(framework "${scope[@]}")
+  elif [ -n "${INPUT_CONTROLS}" ]; then
+    scan_command+=(control "${INPUT_CONTROLS}")
+  fi
+  if [ -n "${INPUT_FILES}" ]; then
+    if [ -e "${INPUT_FILES}" ]; then
+      scan_command+=("${INPUT_FILES}")
+    else
+      read -r -a scope <<< "${INPUT_FILES//$'\n'/ }"
+      start=${#scan_command[@]}
+      for path in "${scope[@]}"; do
+        append_paths "$path"
+      done
+      if [[ "$INPUT_FILES" == *'**/'* ]] && ! paths_fit; then
+        # Kubescape's dotfile exclusion applies to every operand. Refuse
+        # ambiguous selections instead of silently changing their scope.
+        for path in "${scan_command[@]:start}"; do
+          if [[ -d "$path" || "/$path" == */.[^./]* || "/$path" == */..[^/]* ]]; then
+            echo "Scan directories and hidden paths separately from large recursive globs." >&2
+            exit 1
+          fi
+        done
+        # Rebuild the whole selection so the limit applies across globs.
+        # Keep a single scanner invocation, score, exit status and report.
+        scan_command=( "${scan_command[@]:0:start}" )
+        for path in "${scope[@]}"; do
+          append_paths "$path" true
+        done
+        # Bash wildcards skip hidden files and directories by default.
+        scan_command+=(--exclude-path '.*')
+        if ! paths_fit; then
+          echo "Scan paths and options exceed the argument limit. Use a narrower selection or shorter options." >&2
+          exit 1
+        fi
+      fi
+    fi
+  else
+    scan_command+=(.)
+  fi
+fi
+scan_command+=( "${scan_flags[@]}" )
 
 # Do not log arguments containing account or registry credentials.
 echo "Running Kubescape scan"
