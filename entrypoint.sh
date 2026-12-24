@@ -13,7 +13,7 @@ set -e
 # Expand filename patterns as data, with word splitting disabled. Bash does not
 # execute shell syntax introduced by expanding a variable.
 append_paths() {
-  local IFS= pattern="$1" path
+  local IFS= pattern="$1" path parent
   local -a matches
   local -A seen
   # shellcheck disable=SC2206
@@ -29,15 +29,25 @@ append_paths() {
         *'/**') pattern="${pattern%'*'}" ;;
       esac
       # A pattern without a match stays as it is. Drop it here if globstar finds one.
-      [ -e "${matches[0]}" ] || matches=()
+      [ -e "${matches[0]}" ] || [ -L "${matches[0]}" ] || matches=()
       for path in "${matches[@]}"; do
         seen["${path}"]=1
       done
       shopt -s globstar
       for path in ${pattern}; do
-        if [ -e "${path}" ] && [ -z "${seen["${path}"]:-}" ]; then
-          matches+=( "${path}" )
-        fi
+        [ -e "${path}" ] || continue
+        # Kubescape also reads everything below a directory that is passed already.
+        parent="${path}"
+        while [ -z "${seen["${parent}"]:-}" ]; do
+          case "${parent}" in
+            */*) parent="${parent%/*}" ;;
+            *)
+              matches+=( "${path}" )
+              seen["${path}"]=1
+              break
+              ;;
+          esac
+        done
       done
       shopt -u globstar
       [ "${#matches[@]}" -gt 0 ] || matches=( "$1" )

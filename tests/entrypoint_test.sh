@@ -386,6 +386,27 @@ test_recursive_glob_keeps_other_matches() {
     grep 'manifests/' "${args_file}"
   fi
 
+  mkdir -p "${workspace}/env/manifests/manifests" "${workspace}/a/manifests"
+  touch "${workspace}/env/manifests/manifests/nested.yaml" "${workspace}/a/manifests/ok.yaml"
+  ln -s missing "${workspace}/a/manifests/aaa.yaml"
+  INPUT_FILES='**/manifests/**'
+  if run_entrypoint && grep -qx 'env/manifests/manifests' "${args_file}" &&
+    ! grep -q 'nested.yaml' "${args_file}"; then
+    pass "a file below a passed directory is not passed again"
+  else
+    fail "a file below a passed directory is not passed again"
+    grep 'manifests/' "${args_file}"
+  fi
+
+  INPUT_FILES='**/manifests/*.yaml'
+  if run_entrypoint && grep -qx 'linked/manifests/linked.yaml' "${args_file}" &&
+    grep -qx 'a/manifests/ok.yaml' "${args_file}"; then
+    pass "a dangling symlink does not remove the other matches"
+  else
+    fail "a dangling symlink does not remove the other matches"
+    grep 'manifests/' "${args_file}"
+  fi
+
   INPUT_FILES='**/missing/*.yaml'
   if run_entrypoint && [ "$(grep 'missing' "${args_file}")" = '**/missing/*.yaml' ]; then
     pass "a recursive glob without a match is passed as it is"
