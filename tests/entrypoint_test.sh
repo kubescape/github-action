@@ -359,6 +359,42 @@ test_final_double_star() {
   fi
 }
 
+# Bash does not follow symlinked directories for "**", but it did match them as "*".
+test_recursive_glob_keeps_other_matches() {
+  new_case recursive_glob_symlink
+  mkdir -p "${workspace}/.shared/manifests" "${workspace}/env/manifests/apps" "${workspace}/env/prod/manifests"
+  touch "${workspace}/.shared/manifests/linked.yaml" "${workspace}/env/manifests/local.yaml" \
+    "${workspace}/env/manifests/apps/web.yaml" "${workspace}/env/prod/manifests/db.yaml"
+  ln -s .shared "${workspace}/linked"
+  INPUT_FILES='**/manifests/*.yaml'
+  if run_entrypoint &&
+    [ "$(grep 'manifests/' "${args_file}" | LC_ALL=C sort)" = \
+      $'env/manifests/local.yaml\nenv/prod/manifests/db.yaml\nlinked/manifests/linked.yaml' ]; then
+    pass "a recursive glob keeps matches in a symlinked directory"
+  else
+    fail "a recursive glob keeps matches in a symlinked directory"
+    grep 'manifests/' "${args_file}"
+  fi
+
+  INPUT_FILES='**/manifests/**'
+  if run_entrypoint &&
+    [ "$(grep 'manifests/' "${args_file}" | LC_ALL=C sort)" = \
+      $'env/manifests/apps\nenv/manifests/local.yaml\nenv/prod/manifests/db.yaml\nlinked/manifests/linked.yaml' ]; then
+    pass "a final double star after another one passes each file only once"
+  else
+    fail "a final double star after another one passes each file only once"
+    grep 'manifests/' "${args_file}"
+  fi
+
+  INPUT_FILES='**/missing/*.yaml'
+  if run_entrypoint && [ "$(grep 'missing' "${args_file}")" = '**/missing/*.yaml' ]; then
+    pass "a recursive glob without a match is passed as it is"
+  else
+    fail "a recursive glob without a match is passed as it is"
+    grep 'missing' "${args_file}"
+  fi
+}
+
 test_sarif_preserves_relative_directories() {
   new_case sarif_paths
   INPUT_FORMAT=sarif
@@ -388,6 +424,7 @@ test_sarif_preserves_relative_directories
 test_globs_and_multiline_scopes
 test_recursive_glob
 test_final_double_star
+test_recursive_glob_keeps_other_matches
 test_scan_scopes
 test_credentials_cannot_inject_commands
 test_files_cannot_inject_commands
