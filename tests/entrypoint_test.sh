@@ -407,6 +407,34 @@ test_recursive_glob_keeps_other_matches() {
     grep 'manifests/' "${args_file}"
   fi
 
+  mkdir -p "${workspace}/manifests/manifests"
+  touch "${workspace}/manifests/manifests/nested.yaml"
+  INPUT_FILES='**/manifests/**'
+  if run_entrypoint && grep -qx 'manifests/manifests' "${args_file}" &&
+    ! grep -q 'nested.yaml' "${args_file}"; then
+    pass "a directory that is found after its files is passed alone"
+  else
+    fail "a directory that is found after its files is passed alone"
+    grep 'manifests/' "${args_file}"
+  fi
+
+  INPUT_FILES='**/manifests/'
+  if run_entrypoint && grep -qx 'env/manifests/' "${args_file}" &&
+    ! grep -q 'manifests/manifests' "${args_file}"; then
+    pass "a pattern with a final slash passes a nested directory once"
+  else
+    fail "a pattern with a final slash passes a nested directory once"
+    grep 'manifests/' "${args_file}"
+  fi
+
+  INPUT_FILES="${workspace}/env/prod/**/*.yaml"
+  if run_entrypoint && [ "$(grep -c 'db.yaml' "${args_file}")" = 1 ]; then
+    pass "a recursive glob can be an absolute path"
+  else
+    fail "a recursive glob can be an absolute path"
+    grep 'db.yaml' "${args_file}"
+  fi
+
   INPUT_FILES='**/missing/*.yaml'
   if run_entrypoint && [ "$(grep 'missing' "${args_file}")" = '**/missing/*.yaml' ]; then
     pass "a recursive glob without a match is passed as it is"

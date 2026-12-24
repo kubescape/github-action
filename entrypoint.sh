@@ -14,7 +14,7 @@ set -e
 # execute shell syntax introduced by expanding a variable.
 append_paths() {
   local IFS= pattern="$1" path parent
-  local -a matches
+  local -a matches found=()
   local -A seen
   # shellcheck disable=SC2206
   matches=( $1 )
@@ -28,28 +28,28 @@ append_paths() {
       case "${pattern}" in
         *'/**') pattern="${pattern%'*'}" ;;
       esac
-      # A pattern without a match stays as it is. Drop it here if globstar finds one.
-      [ -e "${matches[0]}" ] || [ -L "${matches[0]}" ] || matches=()
-      for path in "${matches[@]}"; do
-        seen["${path}"]=1
-      done
       shopt -s globstar
-      for path in ${pattern}; do
-        [ -e "${path}" ] || continue
-        # Kubescape also reads everything below a directory that is passed already.
-        parent="${path}"
-        while [ -z "${seen["${parent}"]:-}" ]; do
-          case "${parent}" in
-            */*) parent="${parent%/*}" ;;
-            *)
-              matches+=( "${path}" )
-              seen["${path}"]=1
-              break
-              ;;
-          esac
-        done
-      done
+      # shellcheck disable=SC2206
+      matches+=( ${pattern} )
       shopt -u globstar
+      for path in "${matches[@]}"; do
+        # A pattern without a match stays as it is.
+        [ -e "${path}" ] || continue
+        parent="${path%/}"
+        [ -z "${seen["${parent:-/}"]:-}" ] || continue
+        seen["${parent:-/}"]=1
+        found+=( "${path}" )
+      done
+      matches=()
+      for path in "${found[@]}"; do
+        # Kubescape also reads everything below a directory that is passed.
+        parent="${path%/}"
+        while [ "${parent%/*}" != "${parent}" ] && [ -n "${parent%/*}" ]; do
+          parent="${parent%/*}"
+          [ -z "${seen["${parent}"]:-}" ] || [ -L "${parent}" ] || continue 2
+        done
+        matches+=( "${path}" )
+      done
       [ "${#matches[@]}" -gt 0 ] || matches=( "$1" )
       ;;
   esac
