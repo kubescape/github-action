@@ -10,10 +10,19 @@ contains() {
 
 set -e
 
+# Ask the kernel whether the whole selection fits with this environment and
+# stack limit. Use an external executable (not Bash's true builtin) before
+# adding credentials, with headroom for the remaining flags.
+paths_fit() {
+  local reserve
+  printf -v reserve '%32768s' ''
+  /bin/true "${scan_command[@]}" "$reserve" 2>/dev/null
+}
+
 # Expand filename patterns as data, with word splitting disabled. Bash does not
 # execute shell syntax introduced by expanding a variable.
 append_paths() {
-  local IFS= pattern="$1" path
+  local IFS= pattern="$1" path compact=${2:-false}
   local -a matches
   # shellcheck disable=SC2206
   matches=( $1 )
@@ -23,6 +32,23 @@ append_paths() {
   # is passed more than once only one time.
   case "$1" in
     *'**/'*)
+      if [ "$compact" = true ]; then
+        # Let Kubescape expand the pattern in-process. Its directory walk
+        # skips symlinks, so retain ordinary Bash matches through them.
+        scan_command+=( "$pattern" )
+        local parent
+        for path in "${matches[@]}"; do
+          parent=$path
+          while [[ "$parent" == */* ]]; do
+            parent=${parent%/*}
+            if [[ -L "$parent" ]]; then
+              scan_command+=( "$path" )
+              break
+            fi
+          done
+        done
+        return 0
+      fi
       # Leave a final "**" as "*": it matches directories, and Kubescape scans
       # them recursively.
       case "${pattern}" in
@@ -87,9 +113,32 @@ else
       scan_command+=("${INPUT_FILES}")
     else
       read -r -a scope <<< "${INPUT_FILES//$'\n'/ }"
+      start=${#scan_command[@]}
       for path in "${scope[@]}"; do
         append_paths "$path"
       done
+      if [[ "$INPUT_FILES" == *'**/'* ]] && ! paths_fit; then
+        # Kubescape's dotfile exclusion applies to every operand. Refuse
+        # ambiguous selections instead of silently changing their scope.
+        for path in "${scan_command[@]:start}"; do
+          if [[ -d "$path" || "/$path" == */.[^./]* || "/$path" == */..[^/]* ]]; then
+            echo "Scan directories and hidden paths separately from large recursive globs." >&2
+            exit 1
+          fi
+        done
+        # Rebuild the whole selection so the limit applies across globs.
+        # Keep a single scanner invocation, score, exit status and report.
+        scan_command=( "${scan_command[@]:0:start}" )
+        for path in "${scope[@]}"; do
+          append_paths "$path" true
+        done
+        if ! paths_fit; then
+          echo "Too many explicit paths for one scan. Use a directory or a narrower pattern." >&2
+          exit 1
+        fi
+        # Bash wildcards skip hidden files and directories by default.
+        scan_command+=(--exclude-path '.*')
+      fi
     fi
   else
     scan_command+=(.)
