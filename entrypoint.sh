@@ -19,10 +19,10 @@ append_paths() {
   matches=( $1 )
   # Without globstar, Bash reads "**" as "*", and "k8s/**/*.yaml" skips files in
   # deeper directories. Add the matches with globstar to the ones above, because
-  # globstar does not follow symlinked directories.
+  # globstar does not follow symlinked directories. Kubescape reads a file that
+  # is passed more than once only one time.
   case "$1" in
     *'**/'*)
-      recursive=true
       # Leave a final "**" as "*": it matches directories, and Kubescape scans
       # them recursively.
       case "${pattern}" in
@@ -32,45 +32,19 @@ append_paths() {
       # shellcheck disable=SC2206
       matches+=( ${pattern} )
       shopt -u globstar
-      pattern="$1"
-      for path in "${matches[@]}"; do
-        if [ -e "${path}" ] || [ -L "${path}" ]; then
-          scan_paths+=( "${path}" )
-          pattern=
-        fi
-      done
-      # A pattern without a match stays as it is.
-      matches=( ${pattern:+"${pattern}"} )
       ;;
   esac
-  scan_paths+=( "${matches[@]}" )
-}
-
-# Pass each path once, and leave out paths below a directory that is passed,
-# because Kubescape reads everything below it.
-drop_repeated_paths() {
-  local path parent
-  local -a found=()
-  local -A seen
-  for path in "${scan_paths[@]}"; do
-    parent="${path%/}"
-    [ -z "${seen["${parent:-/}"]:-}" ] || continue
-    seen["${parent:-/}"]=1
-    found+=( "${path}" )
+  pattern="$1"
+  for path in "${matches[@]}"; do
+    if [ -e "${path}" ] || [ -L "${path}" ]; then
+      scan_command+=( "${path}" )
+      pattern=
+    fi
   done
-  scan_paths=()
-  for path in "${found[@]}"; do
-    parent="${path%/}"
-    # Kubescape does not follow a symlinked directory below a directory.
-    until [ -L "${parent}" ] && [ -d "${parent}" ]; do
-      case "${parent}" in
-        ?*/*) parent="${parent%/*}" ;;
-        *) break ;;
-      esac
-      [ -z "${seen["${parent}"]:-}" ] || [ -L "${parent}" ] || continue 2
-    done
-    scan_paths+=( "${path}" )
-  done
+  # A pattern without a match stays as it is.
+  if [ -n "${pattern}" ]; then
+    scan_command+=( "${pattern}" )
+  fi
 }
 
 # Kubescape uses the client name to make a request for checking for updates
@@ -113,15 +87,9 @@ else
       scan_command+=("${INPUT_FILES}")
     else
       read -r -a scope <<< "${INPUT_FILES//$'\n'/ }"
-      scan_paths=()
-      recursive=false
       for path in "${scope[@]}"; do
         append_paths "$path"
       done
-      if [ "${recursive}" = true ]; then
-        drop_repeated_paths
-      fi
-      scan_command+=("${scan_paths[@]}")
     fi
   else
     scan_command+=(.)

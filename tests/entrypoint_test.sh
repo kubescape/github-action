@@ -334,7 +334,7 @@ test_recursive_glob() {
     "${workspace}/manifests/apps/prod/db.yaml" "${workspace}/manifests/apps/prod/notes.txt"
   INPUT_FILES='manifests/**/*.yaml'
   if run_entrypoint &&
-    [ "$(grep '^manifests/' "${args_file}" | LC_ALL=C sort)" = \
+    [ "$(grep '^manifests/' "${args_file}" | LC_ALL=C sort -u)" = \
       $'manifests/apps/prod/db.yaml\nmanifests/apps/web.yaml\nmanifests/top.yaml' ]; then
     pass "a recursive glob matches files at every depth"
   else
@@ -343,96 +343,55 @@ test_recursive_glob() {
   fi
 }
 
-# Kubescape scans a directory recursively, so its files must not be passed too.
+# A final "**" matches directories, and Kubescape scans them recursively.
 test_final_double_star() {
   new_case final_double_star
-  mkdir -p "${workspace}/manifests/apps/prod"
-  touch "${workspace}/manifests/top.yaml" "${workspace}/manifests/apps/prod/db.yaml"
+  mkdir -p "${workspace}/manifests/apps/prod" "${workspace}/env/prod/manifests/apps"
+  touch "${workspace}/manifests/top.yaml" "${workspace}/manifests/apps/prod/db.yaml" \
+    "${workspace}/env/prod/manifests/apps/web.yaml"
   INPUT_FILES='manifests/**'
   if run_entrypoint &&
     [ "$(grep '^manifests/' "${args_file}" | LC_ALL=C sort)" = \
       $'manifests/apps\nmanifests/top.yaml' ]; then
-    pass "a final double star passes each file only once"
+    pass "a final double star passes the directories"
   else
-    fail "a final double star passes each file only once"
+    fail "a final double star passes the directories"
     grep '^manifests/' "${args_file}"
+  fi
+
+  INPUT_FILES='**/manifests/**'
+  if run_entrypoint && grep -qx 'env/prod/manifests/apps' "${args_file}" &&
+    ! grep -q 'web.yaml' "${args_file}"; then
+    pass "a final double star after another one passes the directories"
+  else
+    fail "a final double star after another one passes the directories"
+    grep 'manifests/' "${args_file}"
   fi
 }
 
 # Bash does not follow symlinked directories for "**", but it did match them as "*".
 test_recursive_glob_keeps_other_matches() {
   new_case recursive_glob_symlink
-  mkdir -p "${workspace}/.shared/manifests" "${workspace}/env/manifests/apps" "${workspace}/env/prod/manifests"
-  touch "${workspace}/.shared/manifests/linked.yaml" "${workspace}/env/manifests/local.yaml" \
-    "${workspace}/env/manifests/apps/web.yaml" "${workspace}/env/prod/manifests/db.yaml"
+  mkdir -p "${workspace}/.shared/manifests" "${workspace}/env/prod/manifests" "${workspace}/a/manifests"
+  touch "${workspace}/.shared/manifests/linked.yaml" "${workspace}/env/prod/manifests/db.yaml"
   ln -s .shared "${workspace}/linked"
+  ln -s missing "${workspace}/a/manifests/broken.yaml"
   INPUT_FILES='**/manifests/*.yaml'
   if run_entrypoint &&
-    [ "$(grep 'manifests/' "${args_file}" | LC_ALL=C sort)" = \
-      $'env/manifests/local.yaml\nenv/prod/manifests/db.yaml\nlinked/manifests/linked.yaml' ]; then
-    pass "a recursive glob keeps matches in a symlinked directory"
+    [ "$(grep 'manifests/' "${args_file}" | LC_ALL=C sort -u)" = \
+      $'a/manifests/broken.yaml\nenv/prod/manifests/db.yaml\nlinked/manifests/linked.yaml' ]; then
+    pass "a recursive glob keeps the matches in a symlinked directory"
   else
-    fail "a recursive glob keeps matches in a symlinked directory"
+    fail "a recursive glob keeps the matches in a symlinked directory"
     grep 'manifests/' "${args_file}"
   fi
 
-  INPUT_FILES='**/manifests/**'
-  if run_entrypoint &&
-    [ "$(grep 'manifests/' "${args_file}" | LC_ALL=C sort)" = \
-      $'env/manifests/apps\nenv/manifests/local.yaml\nenv/prod/manifests/db.yaml\nlinked/manifests/linked.yaml' ]; then
-    pass "a final double star after another one passes each file only once"
-  else
-    fail "a final double star after another one passes each file only once"
-    grep 'manifests/' "${args_file}"
-  fi
-
-  mkdir -p "${workspace}/env/manifests/manifests" "${workspace}/a/manifests"
-  touch "${workspace}/env/manifests/manifests/nested.yaml" "${workspace}/a/manifests/ok.yaml"
-  ln -s missing "${workspace}/a/manifests/aaa.yaml"
-  INPUT_FILES='**/manifests/**'
-  if run_entrypoint && grep -qx 'env/manifests/manifests' "${args_file}" &&
-    ! grep -q 'nested.yaml' "${args_file}"; then
-    pass "a file below a passed directory is not passed again"
-  else
-    fail "a file below a passed directory is not passed again"
-    grep 'manifests/' "${args_file}"
-  fi
-
-  INPUT_FILES='**/manifests/*.yaml'
-  if run_entrypoint && grep -qx 'linked/manifests/linked.yaml' "${args_file}" &&
-    grep -qx 'a/manifests/ok.yaml' "${args_file}"; then
-    pass "a dangling symlink does not remove the other matches"
-  else
-    fail "a dangling symlink does not remove the other matches"
-    grep 'manifests/' "${args_file}"
-  fi
-
-  mkdir -p "${workspace}/manifests/manifests"
-  touch "${workspace}/manifests/manifests/nested.yaml"
-  INPUT_FILES='**/manifests/**'
-  if run_entrypoint && grep -qx 'manifests/manifests' "${args_file}" &&
-    ! grep -q 'nested.yaml' "${args_file}"; then
-    pass "a directory that is found after its files is passed alone"
-  else
-    fail "a directory that is found after its files is passed alone"
-    grep 'manifests/' "${args_file}"
-  fi
-
-  INPUT_FILES='**/manifests/'
-  if run_entrypoint && grep -qx 'env/manifests/' "${args_file}" &&
-    ! grep -q 'manifests/manifests' "${args_file}"; then
-    pass "a pattern with a final slash passes a nested directory once"
-  else
-    fail "a pattern with a final slash passes a nested directory once"
-    grep 'manifests/' "${args_file}"
-  fi
-
-  INPUT_FILES="${workspace}/env/prod/**/*.yaml"
-  if run_entrypoint && [ "$(grep -c 'db.yaml' "${args_file}")" = 1 ]; then
+  INPUT_FILES="${workspace}/env/**/*.yaml"
+  if run_entrypoint && grep -qx "${workspace}/env/prod/manifests/db.yaml" "${args_file}"; then
     pass "a recursive glob can be an absolute path"
   else
     fail "a recursive glob can be an absolute path"
-    grep 'db.yaml' "${args_file}"
+    grep 'env/' "${args_file}"
   fi
 
   INPUT_FILES='**/missing/*.yaml'
@@ -441,52 +400,6 @@ test_recursive_glob_keeps_other_matches() {
   else
     fail "a recursive glob without a match is passed as it is"
     grep 'missing' "${args_file}"
-  fi
-}
-
-# The rules for repeated paths apply to the whole input, not to one pattern.
-test_recursive_glob_with_other_patterns() {
-  new_case recursive_glob_patterns
-  mkdir -p "${workspace}/manifests/apps"
-  touch "${workspace}/manifests/top.yaml" "${workspace}/manifests/apps/web.yaml"
-  INPUT_FILES='manifests/*.yaml manifests/**/*.yaml'
-  if run_entrypoint &&
-    [ "$(grep '^manifests/' "${args_file}" | LC_ALL=C sort)" = \
-      $'manifests/apps/web.yaml\nmanifests/top.yaml' ]; then
-    pass "a file that two patterns match is passed once"
-  else
-    fail "a file that two patterns match is passed once"
-    grep '^manifests/' "${args_file}"
-  fi
-
-  INPUT_FILES='manifests/**/*.yaml manifests'
-  if run_entrypoint && [ "$(grep '^manifests' "${args_file}")" = 'manifests' ]; then
-    pass "a file below a directory of another pattern is not passed again"
-  else
-    fail "a file below a directory of another pattern is not passed again"
-    grep '^manifests' "${args_file}"
-  fi
-}
-
-test_recursive_glob_keeps_symlinks() {
-  new_case recursive_glob_links
-  mkdir -p "${workspace}/a/b" "${workspace}/a/manifests" "${workspace}/.shared"
-  touch "${workspace}/.shared/c.yaml" "${workspace}/a/manifests/ok.yaml"
-  ln -s ../../.shared "${workspace}/a/b/link"
-  ln -s missing "${workspace}/a/manifests/broken.yaml"
-  INPUT_FILES='**/manifests/*.yaml'
-  if run_entrypoint && grep -qx 'a/manifests/broken.yaml' "${args_file}"; then
-    pass "a recursive glob keeps a dangling symlink"
-  else
-    fail "a recursive glob keeps a dangling symlink"
-  fi
-
-  INPUT_FILES='**/**/**/**'
-  if run_entrypoint && grep -qx 'a/b/link/c.yaml' "${args_file}"; then
-    pass "a file in a symlinked directory below a passed directory is kept"
-  else
-    fail "a file in a symlinked directory below a passed directory is kept"
-    grep '^a' "${args_file}"
   fi
 }
 
@@ -520,8 +433,6 @@ test_globs_and_multiline_scopes
 test_recursive_glob
 test_final_double_star
 test_recursive_glob_keeps_other_matches
-test_recursive_glob_with_other_patterns
-test_recursive_glob_keeps_symlinks
 test_scan_scopes
 test_credentials_cannot_inject_commands
 test_files_cannot_inject_commands
