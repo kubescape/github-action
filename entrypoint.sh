@@ -13,9 +13,38 @@ set -e
 # Expand filename patterns as data, with word splitting disabled. Bash does not
 # execute shell syntax introduced by expanding a variable.
 append_paths() {
-  local IFS=
+  local IFS= pattern="$1" path
+  local -a matches
   # shellcheck disable=SC2206
-  scan_command+=( $1 )
+  matches=( $1 )
+  # Without globstar, Bash reads "**" as "*", and "k8s/**/*.yaml" skips files in
+  # deeper directories. Add the matches with globstar to the ones above, because
+  # globstar does not follow symlinked directories. Kubescape reads a file that
+  # is passed more than once only one time.
+  case "$1" in
+    *'**/'*)
+      # Leave a final "**" as "*": it matches directories, and Kubescape scans
+      # them recursively.
+      case "${pattern}" in
+        *'/**') pattern="${pattern%'*'}" ;;
+      esac
+      shopt -s globstar
+      # shellcheck disable=SC2206
+      matches+=( ${pattern} )
+      shopt -u globstar
+      ;;
+  esac
+  pattern="$1"
+  for path in "${matches[@]}"; do
+    if [ -e "${path}" ] || [ -L "${path}" ]; then
+      scan_command+=( "${path}" )
+      pattern=
+    fi
+  done
+  # A pattern without a match stays as it is.
+  if [ -n "${pattern}" ]; then
+    scan_command+=( "${pattern}" )
+  fi
 }
 
 # Kubescape uses the client name to make a request for checking for updates

@@ -326,6 +326,83 @@ test_globs_and_multiline_scopes() {
   fi
 }
 
+# "**" matches files directly in the directory and at every depth below it.
+test_recursive_glob() {
+  new_case recursive_glob
+  mkdir -p "${workspace}/manifests/apps/prod"
+  touch "${workspace}/manifests/top.yaml" "${workspace}/manifests/apps/web.yaml" \
+    "${workspace}/manifests/apps/prod/db.yaml" "${workspace}/manifests/apps/prod/notes.txt"
+  INPUT_FILES='manifests/**/*.yaml'
+  if run_entrypoint &&
+    [ "$(grep '^manifests/' "${args_file}" | LC_ALL=C sort -u)" = \
+      $'manifests/apps/prod/db.yaml\nmanifests/apps/web.yaml\nmanifests/top.yaml' ]; then
+    pass "a recursive glob matches files at every depth"
+  else
+    fail "a recursive glob matches files at every depth"
+    grep '^manifests/' "${args_file}"
+  fi
+}
+
+# A final "**" matches directories, and Kubescape scans them recursively.
+test_final_double_star() {
+  new_case final_double_star
+  mkdir -p "${workspace}/manifests/apps/prod" "${workspace}/env/prod/manifests/apps"
+  touch "${workspace}/manifests/top.yaml" "${workspace}/manifests/apps/prod/db.yaml" \
+    "${workspace}/env/prod/manifests/apps/web.yaml"
+  INPUT_FILES='manifests/**'
+  if run_entrypoint &&
+    [ "$(grep '^manifests/' "${args_file}" | LC_ALL=C sort)" = \
+      $'manifests/apps\nmanifests/top.yaml' ]; then
+    pass "a final double star passes the directories"
+  else
+    fail "a final double star passes the directories"
+    grep '^manifests/' "${args_file}"
+  fi
+
+  INPUT_FILES='**/manifests/**'
+  if run_entrypoint && grep -qx 'env/prod/manifests/apps' "${args_file}" &&
+    ! grep -q 'web.yaml' "${args_file}"; then
+    pass "a final double star after another one passes the directories"
+  else
+    fail "a final double star after another one passes the directories"
+    grep 'manifests/' "${args_file}"
+  fi
+}
+
+# Bash does not follow symlinked directories for "**", but it did match them as "*".
+test_recursive_glob_keeps_other_matches() {
+  new_case recursive_glob_symlink
+  mkdir -p "${workspace}/.shared/manifests" "${workspace}/env/prod/manifests" "${workspace}/a/manifests"
+  touch "${workspace}/.shared/manifests/linked.yaml" "${workspace}/env/prod/manifests/db.yaml"
+  ln -s .shared "${workspace}/linked"
+  ln -s missing "${workspace}/a/manifests/broken.yaml"
+  INPUT_FILES='**/manifests/*.yaml'
+  if run_entrypoint &&
+    [ "$(grep 'manifests/' "${args_file}" | LC_ALL=C sort -u)" = \
+      $'a/manifests/broken.yaml\nenv/prod/manifests/db.yaml\nlinked/manifests/linked.yaml' ]; then
+    pass "a recursive glob keeps the matches in a symlinked directory"
+  else
+    fail "a recursive glob keeps the matches in a symlinked directory"
+    grep 'manifests/' "${args_file}"
+  fi
+
+  INPUT_FILES="${workspace}/env/**/*.yaml"
+  if run_entrypoint && grep -qx "${workspace}/env/prod/manifests/db.yaml" "${args_file}"; then
+    pass "a recursive glob can be an absolute path"
+  else
+    fail "a recursive glob can be an absolute path"
+    grep 'env/' "${args_file}"
+  fi
+
+  INPUT_FILES='**/missing/*.yaml'
+  if run_entrypoint && [ "$(grep 'missing' "${args_file}")" = '**/missing/*.yaml' ]; then
+    pass "a recursive glob without a match is passed as it is"
+  else
+    fail "a recursive glob without a match is passed as it is"
+    grep 'missing' "${args_file}"
+  fi
+}
+
 test_sarif_preserves_relative_directories() {
   new_case sarif_paths
   INPUT_FORMAT=sarif
@@ -353,6 +430,9 @@ test_sarif_preserves_relative_directories() {
 
 test_sarif_preserves_relative_directories
 test_globs_and_multiline_scopes
+test_recursive_glob
+test_final_double_star
+test_recursive_glob_keeps_other_matches
 test_scan_scopes
 test_credentials_cannot_inject_commands
 test_files_cannot_inject_commands
