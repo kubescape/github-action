@@ -444,6 +444,52 @@ test_recursive_glob_keeps_other_matches() {
   fi
 }
 
+# The rules for repeated paths apply to the whole input, not to one pattern.
+test_recursive_glob_with_other_patterns() {
+  new_case recursive_glob_patterns
+  mkdir -p "${workspace}/manifests/apps"
+  touch "${workspace}/manifests/top.yaml" "${workspace}/manifests/apps/web.yaml"
+  INPUT_FILES='manifests/*.yaml manifests/**/*.yaml'
+  if run_entrypoint &&
+    [ "$(grep '^manifests/' "${args_file}" | LC_ALL=C sort)" = \
+      $'manifests/apps/web.yaml\nmanifests/top.yaml' ]; then
+    pass "a file that two patterns match is passed once"
+  else
+    fail "a file that two patterns match is passed once"
+    grep '^manifests/' "${args_file}"
+  fi
+
+  INPUT_FILES='manifests/**/*.yaml manifests'
+  if run_entrypoint && [ "$(grep '^manifests' "${args_file}")" = 'manifests' ]; then
+    pass "a file below a directory of another pattern is not passed again"
+  else
+    fail "a file below a directory of another pattern is not passed again"
+    grep '^manifests' "${args_file}"
+  fi
+}
+
+test_recursive_glob_keeps_symlinks() {
+  new_case recursive_glob_links
+  mkdir -p "${workspace}/a/b" "${workspace}/a/manifests" "${workspace}/.shared"
+  touch "${workspace}/.shared/c.yaml" "${workspace}/a/manifests/ok.yaml"
+  ln -s ../../.shared "${workspace}/a/b/link"
+  ln -s missing "${workspace}/a/manifests/broken.yaml"
+  INPUT_FILES='**/manifests/*.yaml'
+  if run_entrypoint && grep -qx 'a/manifests/broken.yaml' "${args_file}"; then
+    pass "a recursive glob keeps a dangling symlink"
+  else
+    fail "a recursive glob keeps a dangling symlink"
+  fi
+
+  INPUT_FILES='**/**/**/**'
+  if run_entrypoint && grep -qx 'a/b/link/c.yaml' "${args_file}"; then
+    pass "a file in a symlinked directory below a passed directory is kept"
+  else
+    fail "a file in a symlinked directory below a passed directory is kept"
+    grep '^a' "${args_file}"
+  fi
+}
+
 test_sarif_preserves_relative_directories() {
   new_case sarif_paths
   INPUT_FORMAT=sarif
@@ -474,6 +520,8 @@ test_globs_and_multiline_scopes
 test_recursive_glob
 test_final_double_star
 test_recursive_glob_keeps_other_matches
+test_recursive_glob_with_other_patterns
+test_recursive_glob_keeps_symlinks
 test_scan_scopes
 test_credentials_cannot_inject_commands
 test_files_cannot_inject_commands

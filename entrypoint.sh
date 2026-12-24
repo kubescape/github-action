@@ -13,9 +13,8 @@ set -e
 # Expand filename patterns as data, with word splitting disabled. Bash does not
 # execute shell syntax introduced by expanding a variable.
 append_paths() {
-  local IFS= pattern="$1" path parent
-  local -a matches found=()
-  local -A seen
+  local IFS= pattern="$1" path
+  local -a matches
   # shellcheck disable=SC2206
   matches=( $1 )
   # Without globstar, Bash reads "**" as "*", and "k8s/**/*.yaml" skips files in
@@ -23,6 +22,7 @@ append_paths() {
   # globstar does not follow symlinked directories.
   case "$1" in
     *'**/'*)
+      recursive=true
       # Leave a final "**" as "*": it matches directories, and Kubescape scans
       # them recursively.
       case "${pattern}" in
@@ -32,28 +32,45 @@ append_paths() {
       # shellcheck disable=SC2206
       matches+=( ${pattern} )
       shopt -u globstar
+      pattern="$1"
       for path in "${matches[@]}"; do
-        # A pattern without a match stays as it is.
-        [ -e "${path}" ] || continue
-        parent="${path%/}"
-        [ -z "${seen["${parent:-/}"]:-}" ] || continue
-        seen["${parent:-/}"]=1
-        found+=( "${path}" )
+        if [ -e "${path}" ] || [ -L "${path}" ]; then
+          scan_paths+=( "${path}" )
+          pattern=
+        fi
       done
-      matches=()
-      for path in "${found[@]}"; do
-        # Kubescape also reads everything below a directory that is passed.
-        parent="${path%/}"
-        while [ "${parent%/*}" != "${parent}" ] && [ -n "${parent%/*}" ]; do
-          parent="${parent%/*}"
-          [ -z "${seen["${parent}"]:-}" ] || [ -L "${parent}" ] || continue 2
-        done
-        matches+=( "${path}" )
-      done
-      [ "${#matches[@]}" -gt 0 ] || matches=( "$1" )
+      # A pattern without a match stays as it is.
+      matches=( ${pattern:+"${pattern}"} )
       ;;
   esac
-  scan_command+=( "${matches[@]}" )
+  scan_paths+=( "${matches[@]}" )
+}
+
+# Pass each path once, and leave out paths below a directory that is passed,
+# because Kubescape reads everything below it.
+drop_repeated_paths() {
+  local path parent
+  local -a found=()
+  local -A seen
+  for path in "${scan_paths[@]}"; do
+    parent="${path%/}"
+    [ -z "${seen["${parent:-/}"]:-}" ] || continue
+    seen["${parent:-/}"]=1
+    found+=( "${path}" )
+  done
+  scan_paths=()
+  for path in "${found[@]}"; do
+    parent="${path%/}"
+    # Kubescape does not follow a symlinked directory below a directory.
+    until [ -L "${parent}" ] && [ -d "${parent}" ]; do
+      case "${parent}" in
+        ?*/*) parent="${parent%/*}" ;;
+        *) break ;;
+      esac
+      [ -z "${seen["${parent}"]:-}" ] || [ -L "${parent}" ] || continue 2
+    done
+    scan_paths+=( "${path}" )
+  done
 }
 
 # Kubescape uses the client name to make a request for checking for updates
@@ -96,9 +113,15 @@ else
       scan_command+=("${INPUT_FILES}")
     else
       read -r -a scope <<< "${INPUT_FILES//$'\n'/ }"
+      scan_paths=()
+      recursive=false
       for path in "${scope[@]}"; do
         append_paths "$path"
       done
+      if [ "${recursive}" = true ]; then
+        drop_repeated_paths
+      fi
+      scan_command+=("${scan_paths[@]}")
     fi
   else
     scan_command+=(.)
