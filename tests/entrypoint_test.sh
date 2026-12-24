@@ -367,8 +367,10 @@ test_large_recursive_glob() {
   mkdir -p "${workspace}/selected/app"
   touch "${workspace}/selected/app/1.yaml" "${workspace}/selected/app/other.yaml"
   touch "${workspace}/selected/app/"{a,b,config1,config2}.yaml "${workspace}/selected/app/config{1,2}.yaml"
+  mkdir -p "${workspace}/parents/a/b"
+  touch "${workspace}/parents/a/app.yaml" "${workspace}/parents/a/b/leaf.yaml"
   INPUT_FILES='manifests/**/*.yaml manifests/**/linked/*.yaml selected/**/[[:digit:]]*.yaml'
-  INPUT_FILES+=' selected/**/[[=a=]].yaml selected/**/[[.b.]].yaml selected/**/config{1,2}.yaml extra.json'
+  INPUT_FILES+=' selected/**/[[=a=]].yaml selected/**/[[.b.]].yaml selected/**/config{1,2}.yaml parents/**/../*.yaml extra.json'
   INPUT_FORMAT=sarif
   cat > "${bin_dir}/kubescape" <<'STUB'
 #!/bin/bash
@@ -388,6 +390,8 @@ STUB
     grep -Fxq 'selected/app/b.yaml' "${args_file}" &&
     grep -Fxq 'selected/app/config{1,2}.yaml' "${args_file}" &&
     ! grep -Fq 'selected/**/' "${args_file}" &&
+    grep -Fxq 'parents/a/b/../app.yaml' "${args_file}" &&
+    ! grep -Fq 'parents/**/' "${args_file}" &&
     grep -Fxq 'extra.json' "${args_file}" &&
     grep -Fxq -- '--exclude-path' "${args_file}" && grep -Fxq '.*' "${args_file}" &&
     [ "$(wc -c < "${args_file}")" -lt 1024 ] &&

@@ -48,7 +48,10 @@ append_paths() {
       shopt -u globstar
       # Delegate only simple star globs. Bash and Kubescape disagree on
       # bracket expressions and on whether braces denote alternatives.
-      if [[ "$compact" == true && "/$1" == *'/**/'* && "$1" =~ ^[-a-zA-Z0-9_./*]+$ ]]; then
+      # Kubescape also cleans ".." before expanding wildcards, while Bash
+      # resolves it relative to each directory matched by the wildcard.
+      if [[ "$compact" == true && "/$1" == *'/**/'* &&
+            "/$1/" != *'/../'* && "$1" =~ ^[-a-zA-Z0-9_./*]+$ ]]; then
         # Let Kubescape expand the pattern in-process. Its directory walk
         # skips directory symlinks. Both expansions can traverse one,
         # e.g. a named link in manifests/**/linked/*.yaml.

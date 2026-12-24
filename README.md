@@ -239,7 +239,7 @@ The container installer expects a release asset named `kubescape_<version>_linux
 
 When the expanded paths would exceed the runner's command size limit, the action passes recursive patterns such as `manifests/**/*.yaml` to Kubescape for expansion. This keeps all selected resources in one scan with one compliance score and one set of reports. The fallback requires a CLI that supports recursive globs and `--exclude-path` (tested with v4.0.23).
 
-The action delegates only simple recursive star patterns. Bash still expands patterns containing bracket expressions such as `[[:digit:]]` or literal braces such as `config{1,2}.yaml`. The action passes those matches as explicit paths. If the remaining paths and options still exceed the limit, the action stops before starting a partial scan.
+The action delegates only simple recursive star patterns. Bash still expands patterns containing parent directory components (`..`), bracket expressions such as `[[:digit:]]`, or literal braces such as `config{1,2}.yaml`. The action passes those matches as explicit paths. If the remaining paths and options still exceed the limit, the action stops before starting a partial scan.
 
 The fallback excludes hidden paths to match Bash wildcard behavior. If a selection that exceeds the limit also includes directories or explicitly selected hidden paths, the action stops with a diagnostic to avoid changing the scan scope. Use a directory input when the entire directory should be scanned, or scan those inputs separately.
 
