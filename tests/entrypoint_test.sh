@@ -354,7 +354,11 @@ test_large_recursive_glob() {
   done
   mkdir -p "${dir}" "${workspace}/.shared"
   for ((i = 0; i < 1200; i++)); do
-    : > "${dir}/${i}.yaml"
+    if ((i < 970)); then
+      : > "${dir}/${i}.bulk.yaml"
+    else
+      : > "${dir}/${i}.yaml"
+    fi
   done
   touch "${workspace}/extra.json" "${workspace}/.shared/link.yaml"
   ln -s ../.shared "${workspace}/manifests/linked"
@@ -362,7 +366,9 @@ test_large_recursive_glob() {
   ln -s ../../../.shared "${workspace}/manifests/a/b/linked"
   mkdir -p "${workspace}/selected/app"
   touch "${workspace}/selected/app/1.yaml" "${workspace}/selected/app/other.yaml"
-  INPUT_FILES='manifests/**/*.yaml manifests/**/linked/*.yaml selected/**/[[:digit:]]*.yaml extra.json'
+  touch "${workspace}/selected/app/"{a,b,config1,config2}.yaml "${workspace}/selected/app/config{1,2}.yaml"
+  INPUT_FILES='manifests/**/*.yaml manifests/**/linked/*.yaml selected/**/[[:digit:]]*.yaml'
+  INPUT_FILES+=' selected/**/[[=a=]].yaml selected/**/[[.b.]].yaml selected/**/config{1,2}.yaml extra.json'
   INPUT_FORMAT=sarif
   cat > "${bin_dir}/kubescape" <<'STUB'
 #!/bin/bash
@@ -378,7 +384,10 @@ STUB
     grep -Fxq 'manifests/a/b/linked/link.yaml' "${args_file}" &&
     grep -Fxq 'selected/app/1.yaml' "${args_file}" &&
     ! grep -Fxq 'selected/app/other.yaml' "${args_file}" &&
-    ! grep -Fq '[[:digit:]]' "${args_file}" &&
+    grep -Fxq 'selected/app/a.yaml' "${args_file}" &&
+    grep -Fxq 'selected/app/b.yaml' "${args_file}" &&
+    grep -Fxq 'selected/app/config{1,2}.yaml' "${args_file}" &&
+    ! grep -Fq 'selected/**/' "${args_file}" &&
     grep -Fxq 'extra.json' "${args_file}" &&
     grep -Fxq -- '--exclude-path' "${args_file}" && grep -Fxq '.*' "${args_file}" &&
     [ "$(wc -c < "${args_file}")" -lt 1024 ] &&
@@ -393,11 +402,11 @@ STUB
   # 970 paths fit with a 32 KiB allowance, but the option is also in the
   # environment and its second copy in argv pushes the scan over the limit.
   rm -f "${args_file}"
-  INPUT_FILES='manifests/**/[1-9][0-9][0-9].yaml manifests/**/10[0-6][0-9].yaml'
+  INPUT_FILES='manifests/**/*.bulk.yaml'
   printf -v INPUT_ACCESSKEY '%0120000d' 0
   status=0
   (ulimit -S -s 8192 && run_entrypoint) || status=$?
-  if [ "${status}" -eq 7 ] && grep -Fxq 'manifests/**/[1-9][0-9][0-9].yaml' "${args_file}" &&
+  if [ "${status}" -eq 7 ] && grep -Fxq 'manifests/**/*.bulk.yaml' "${args_file}" &&
     awk 'length == 120000 && /^0+$/ { found = 1 } END { exit !found }' "${args_file}" &&
     ! grep -Fq '0000000000000000' "${output_file}"; then
     pass "large option values count toward the scan argument limit"
