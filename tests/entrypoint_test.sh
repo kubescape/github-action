@@ -326,6 +326,39 @@ test_globs_and_multiline_scopes() {
   fi
 }
 
+# "**" matches files directly in the directory and at every depth below it.
+test_recursive_glob() {
+  new_case recursive_glob
+  mkdir -p "${workspace}/manifests/apps/prod"
+  touch "${workspace}/manifests/top.yaml" "${workspace}/manifests/apps/web.yaml" \
+    "${workspace}/manifests/apps/prod/db.yaml" "${workspace}/manifests/apps/prod/notes.txt"
+  INPUT_FILES='manifests/**/*.yaml'
+  if run_entrypoint &&
+    [ "$(grep '^manifests/' "${args_file}" | LC_ALL=C sort)" = \
+      $'manifests/apps/prod/db.yaml\nmanifests/apps/web.yaml\nmanifests/top.yaml' ]; then
+    pass "a recursive glob matches files at every depth"
+  else
+    fail "a recursive glob matches files at every depth"
+    grep '^manifests/' "${args_file}"
+  fi
+}
+
+# Kubescape scans a directory recursively, so its files must not be passed too.
+test_final_double_star() {
+  new_case final_double_star
+  mkdir -p "${workspace}/manifests/apps/prod"
+  touch "${workspace}/manifests/top.yaml" "${workspace}/manifests/apps/prod/db.yaml"
+  INPUT_FILES='manifests/**'
+  if run_entrypoint &&
+    [ "$(grep '^manifests/' "${args_file}" | LC_ALL=C sort)" = \
+      $'manifests/apps\nmanifests/top.yaml' ]; then
+    pass "a final double star passes each file only once"
+  else
+    fail "a final double star passes each file only once"
+    grep '^manifests/' "${args_file}"
+  fi
+}
+
 test_sarif_preserves_relative_directories() {
   new_case sarif_paths
   INPUT_FORMAT=sarif
@@ -353,6 +386,8 @@ test_sarif_preserves_relative_directories() {
 
 test_sarif_preserves_relative_directories
 test_globs_and_multiline_scopes
+test_recursive_glob
+test_final_double_star
 test_scan_scopes
 test_credentials_cannot_inject_commands
 test_files_cannot_inject_commands

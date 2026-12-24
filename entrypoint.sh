@@ -14,8 +14,15 @@ set -e
 # execute shell syntax introduced by expanding a variable.
 append_paths() {
   local IFS=
+  # Without globstar, Bash reads "**" as "*", and "k8s/**/*.yaml" skips files in
+  # deeper directories. A final "**" needs no globstar: it matches directories,
+  # and Kubescape scans them recursively.
+  case "$1" in
+    *'**/'*) shopt -s globstar ;;
+  esac
   # shellcheck disable=SC2206
   scan_command+=( $1 )
+  shopt -u globstar
 }
 
 # Kubescape uses the client name to make a request for checking for updates
