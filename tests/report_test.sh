@@ -40,10 +40,22 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
-# Like Kubescape, append the extension only when the name does not end with it.
-sarif=${output%.sarif}.sarif
-if printf '%s' "$output" | grep -qi '\.sarif\.json$'; then sarif=$output; fi
-json=${output%.json}.json
+# v4.0.23 compares extensions case-insensitively and keeps the original name.
+# v3.0.47 checks the literal suffix and has no special .sarif.json case.
+sarif=$output.sarif
+json=$output.json
+if [ "${LEGACY_SUFFIXES:-false}" = true ]; then
+  sarif=${output%.sarif}.sarif
+  json=${output%.json}.json
+else
+  lower=$(printf "%s" "$output" | tr "[:upper:]" "[:lower:]")
+  case "$lower" in
+    *.sarif|*.sarif.json) sarif=$output ;;
+  esac
+  case "$lower" in
+    *.json) json=$output ;;
+  esac
+fi
 if [ "${REPORT_BEHAVIOR:-valid}" != missing ]; then
   mkdir -p -m 750 -- "$(dirname -- "$output")"
   if [[ "$formats" == *sarif* ]]; then
@@ -176,6 +188,31 @@ mkdir -p "${test_root}/leftover_json"
 printf '%s\n' '{}' > "${test_root}/leftover_json/results.json.json"
 run_case leftover_json 0 valid json results.json 0022 true
 check "a leftover results.json.json does not reach autofix" grep -Fxq 'results.json' "${workspace}/fix-args"
+mkdir -p "${test_root}/upper_sarif" "${test_root}/upper_json"
+printf '%s\n' 'stale' > "${test_root}/upper_sarif/results.SARIF.sarif"
+run_case upper_sarif 0 valid sarif results.SARIF
+check "uppercase SARIF succeeds with a stale suffixed file" test "$status" -eq 0
+check "the uppercase SARIF report is normalized" jq -e \
+  '.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri == "manifests/pod.yaml"' \
+  "${workspace}/results.SARIF"
+check "the stale .SARIF.sarif stays untouched" grep -Fxq stale "${workspace}/results.SARIF.sarif"
+
+printf '%s\n' 'stale' > "${test_root}/upper_json/results.JSON.json"
+run_case upper_json 0 valid json results.JSON 0022 true
+check "uppercase JSON succeeds with a stale suffixed file" test "$status" -eq 0
+check "autofix receives the fresh .JSON report" grep -Fxq 'results.JSON' "${workspace}/fix-args"
+check "the stale .JSON.json stays untouched" grep -Fxq stale "${workspace}/results.JSON.json"
+
+# The entrypoint also accepts the suffixed reports from older releases.
+LEGACY_SUFFIXES=true run_case legacy_sarif 0 valid sarif results.SARIF
+check "legacy SARIF succeeds" test "$status" -eq 0
+check "legacy .SARIF.sarif is normalized" jq -e \
+  '.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri == "manifests/pod.yaml"' \
+  "${workspace}/results.SARIF.sarif"
+LEGACY_SUFFIXES=true run_case legacy_json 0 valid json results.JSON 0022 true
+check "legacy JSON succeeds" test "$status" -eq 0
+check "autofix receives legacy .JSON.json" grep -Fxq 'results.JSON.json' "${workspace}/fix-args"
+
 run_case autofix_cyclonedx 0 valid cyclonedx-json results 0022 true
 check "autofix with cyclonedx-json also requests standalone JSON" test "$status" -eq 0
 check "autofix with cyclonedx-json receives results.json" grep -Fxq 'results.json' "${workspace}/fix-args"
