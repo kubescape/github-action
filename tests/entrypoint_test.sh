@@ -266,8 +266,7 @@ test_scan_scopes() {
   new_case scopes
   INPUT_FILES='manifests/one.yaml manifests/two.yaml'
   INPUT_FRAMEWORKS='nsa mitre'
-  if run_entrypoint && grep -Fxq -- 'nsa' "${args_file}" &&
-    grep -Fxq -- 'mitre' "${args_file}" &&
+  if run_entrypoint && grep -Fxq -- 'nsa,mitre' "${args_file}" &&
     grep -Fxq -- 'manifests/one.yaml' "${args_file}" &&
     grep -Fxq -- 'manifests/two.yaml' "${args_file}"; then
     pass "frameworks and file lists retain their arguments"
@@ -281,6 +280,32 @@ test_scan_scopes() {
     pass "control names remain one comma-separated argument"
   else
     fail "control names remain one comma-separated argument"
+  fi
+}
+
+# Kubescape reads only the first argument after "framework" as frameworks, and
+# scans every later one as a path.
+test_frameworks_are_one_argument() {
+  new_case frameworks
+  local frameworks failures=0
+  for frameworks in 'nsa,mitre' 'nsa, mitre' 'nsa mitre' $'nsa\tmitre' \
+    $'nsa,mitre\n' $'nsa\nmitre\n' $'nsa,\nmitre\n' $'  nsa\n\n  mitre'; do
+    INPUT_FRAMEWORKS="${frameworks}"
+    if ! run_entrypoint ||
+      [ "$(head -n 4 "${args_file}")" != $'scan\nframework\nnsa,mitre\nmanifests' ]; then
+      printf '# frameworks %q gave: %s\n' "${frameworks}" "$(head -n 5 "${args_file}" | tr '\n' ' ')"
+      failures=$((failures + 1))
+    fi
+  done
+  INPUT_FRAMEWORKS='nsa'
+  if ! run_entrypoint ||
+    [ "$(head -n 4 "${args_file}")" != $'scan\nframework\nnsa\nmanifests' ]; then
+    failures=$((failures + 1))
+  fi
+  if [ "${failures}" -eq 0 ]; then
+    pass "frameworks are one comma-separated argument for every separator"
+  else
+    fail "frameworks are one comma-separated argument for every separator"
   fi
 }
 
@@ -312,7 +337,7 @@ test_globs_and_multiline_scopes() {
   if run_entrypoint && [ ! -e "${workspace}/PWNED" ] &&
     grep -Fxq -- "manifests/${evil_name}" "${args_file}" &&
     grep -Fxq -- 'manifests/normal.yaml' "${args_file}" &&
-    grep -Fxq -- 'mitre' "${args_file}"; then
+    grep -Fxq -- 'nsa,mitre' "${args_file}"; then
     pass "glob matches and multiline frameworks remain literal arguments"
   else
     fail "glob matches and multiline frameworks remain literal arguments"
@@ -434,6 +459,7 @@ test_recursive_glob
 test_final_double_star
 test_recursive_glob_keeps_other_matches
 test_scan_scopes
+test_frameworks_are_one_argument
 test_credentials_cannot_inject_commands
 test_files_cannot_inject_commands
 test_default_command_is_unchanged

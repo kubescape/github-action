@@ -77,8 +77,10 @@ if [ -n "${INPUT_IMAGE}" ]; then
 else
   scope=()
   if [ -n "${INPUT_FRAMEWORKS}" ]; then
-    read -r -a scope <<< "${INPUT_FRAMEWORKS//$'\n'/ }"
-    scan_command+=(framework "${scope[@]}")
+    # Kubescape takes the frameworks as one comma-separated argument, and scans
+    # every later argument as a path.
+    read -r -a scope <<< "${INPUT_FRAMEWORKS//[$',\n']/ }"
+    scan_command+=(framework "$(IFS=,; printf '%s' "${scope[*]}")")
   elif [ -n "${INPUT_CONTROLS}" ]; then
     scan_command+=(control "${INPUT_CONTROLS}")
   fi

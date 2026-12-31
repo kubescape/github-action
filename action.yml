@@ -47,7 +47,8 @@ inputs:
     required: false
   frameworks:
     description: |
-      List of all frameworks to scan. Run kubescape list frameworks with
+      List of all frameworks to scan, separated by commas, spaces or line
+      breaks (example: nsa,mitre). Run kubescape list frameworks with
       the Kubescape CLI to get a list of all frameworks. Either frameworks
       have to be specified or controls.
     required: false
